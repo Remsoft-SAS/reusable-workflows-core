@@ -7,6 +7,10 @@ on:
         required: true
         type: string
         description: 'develop o production'
+      terraform_version:
+        required: false
+        type: string
+        default: '1.10.0'
       aws_region:
         required: false
         type: string
@@ -15,7 +19,12 @@ on:
         required: false
         type: boolean
         default: false
-        description: 'Solo plan sin apply'
+        description: 'Solo plan sin apply (para PRs)'
+      post_cost_comment:
+        required: false
+        type: boolean
+        default: true
+        description: 'Comentar costos en el PR con Infracost'
 
 jobs:
   terraform:
@@ -38,7 +47,7 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: '1.10.0'
+          terraform_version: ${{ inputs.terraform_version }}
           terraform_wrapper: false
 
       - name: Terraform Init
@@ -50,17 +59,13 @@ jobs:
       - name: Terraform Plan
         run: make plan ENV=${{ inputs.environment }} PROFILE=""
 
-      - name: Terraform Apply
-        if: inputs.plan_only == false
-        run: make apply ENV=${{ inputs.environment }} PROFILE=""
-
       - name: Setup Infracost
         if: inputs.plan_only == true
         uses: infracost/actions/setup@v2
         with:
           api-key: ${{ secrets.INFRACOST_API_KEY }}
 
-      - name: Generate Cost Report
+      - name: Generate cost report
         if: inputs.plan_only == true
         run: |
           infracost breakdown \
@@ -69,8 +74,8 @@ jobs:
             --out-file /tmp/infracost.json
         continue-on-error: true
 
-      - name: Post Cost Comment
-        if: inputs.plan_only == true && github.event_name == 'pull_request'
+      - name: Post cost comment on PR
+        if: inputs.plan_only == true && inputs.post_cost_comment == true && github.event_name == 'pull_request'
         run: |
           infracost comment github \
             --path /tmp/infracost.json \
@@ -79,3 +84,15 @@ jobs:
             --github-token ${{ secrets.GITHUB_TOKEN }} \
             --behavior update
         continue-on-error: true
+
+      - name: Terraform Apply
+        if: inputs.plan_only == false
+        run: make apply ENV=${{ inputs.environment }} PROFILE=""
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          echo "## 🏗️ Terraform Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Action:** ${{ inputs.plan_only == true && 'Plan only' || 'Apply' }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
