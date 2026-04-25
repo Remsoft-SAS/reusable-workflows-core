@@ -11,10 +11,52 @@ on:
         required: true
         type: string
         description: 'develop o production'
+      node_version:
+        required: false
+        type: string
+        default: '22'
+      python_version:
+        required: false
+        type: string
+        default: '3.13'
       aws_region:
         required: false
         type: string
         default: 'us-east-1'
+      use_s3:
+        required: false
+        type: boolean
+        default: false
+        description: 'Subir zip a S3 antes de deployar'
+      s3_bucket:
+        required: false
+        type: string
+        default: 'rempays-lambda-deployments'
+      publish_version:
+        required: false
+        type: boolean
+        default: false
+        description: 'Publicar version de Lambda despues de deploy'
+      use_docker_build:
+        required: false
+        type: boolean
+        default: false
+        description: 'Usar Docker para build (Python con dependencias nativas)'
+      function_name:
+        required: false
+        type: string
+        default: ''
+        description: 'Nombre exacto de la funcion Lambda (para repos con una sola lambda)'
+      check_changes:
+        required: false
+        type: boolean
+        default: false
+        description: 'Saltar deploy si no hay cambios relevantes'
+      change_paths:
+        required: false
+        type: string
+        default: 'src/,package.json,package-lock.json'
+        description: 'Paths a monitorear para detectar cambios'
 
 jobs:
   deploy:
@@ -26,66 +68,176 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check for relevant changes
+        id: check
+        if: inputs.check_changes == true
+        run: |
+          CHANGED=$(git diff --name-only HEAD^ HEAD)
+          PATHS="${{ inputs.change_paths }}"
+          SHOULD_DEPLOY=false
+          IFS=',' read -ra PATH_LIST <<< "$PATHS"
+          for path in "${PATH_LIST[@]}"; do
+            if echo "$CHANGED" | grep -q "^${path}"; then
+              SHOULD_DEPLOY=true
+              break
+            fi
+          done
+          echo "should_deploy=$SHOULD_DEPLOY" >> $GITHUB_OUTPUT
+          echo "Changes detected: $SHOULD_DEPLOY"
 
       - name: Configure AWS credentials
+        if: inputs.check_changes == false || steps.check.outputs.should_deploy == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ inputs.environment == 'production' && secrets.AWS_ROLE_ARN_PDN || secrets.AWS_ROLE_ARN_DEV }}
           aws-region: ${{ inputs.aws_region }}
 
+      # ── NODE.JS ──────────────────────────────────────────
       - name: Setup Node.js
         if: inputs.runtime == 'nodejs'
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: ${{ inputs.node_version }}
           cache: 'npm'
-
-      - name: Setup Python
-        if: inputs.runtime == 'python'
-        uses: astral-sh/setup-uv@v4
 
       - name: Install & Build (Node.js)
         if: inputs.runtime == 'nodejs'
         run: |
           npm ci
-          npm run build
-          npm run bundle
+          npm run build 2>/dev/null || true
+          npm run bundle 2>/dev/null || true
+          npm run build:lambda 2>/dev/null || true
+          npm run build:all 2>/dev/null || true
 
-      - name: Install & Build (Python)
+      # ── PYTHON ───────────────────────────────────────────
+      - name: Setup Python (uv)
         if: inputs.runtime == 'python'
-        run: |
-          uv python install 3.13
-          uv sync --extra dev
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
 
-      - name: Deploy Lambdas
+      - name: Install Python
+        if: inputs.runtime == 'python'
+        run: uv python install ${{ inputs.python_version }}
+
+      - name: Install dependencies (Python)
+        if: inputs.runtime == 'python'
+        run: uv sync --extra dev
+
+      # ── DEPLOY MULTIPLES LAMBDAS (carpeta lambdas/) ──────
+      - name: Deploy multiple lambdas (Python)
+        if: inputs.runtime == 'python' && inputs.function_name == ''
         run: |
           ENV="${{ inputs.environment }}"
-          
           for lambda_dir in lambdas/*/; do
             LAMBDA_NAME=$(basename $lambda_dir)
             FUNCTION_NAME="rempays-${LAMBDA_NAME//_/-}-${ENV}"
-            
             echo "🚀 Deploying ${FUNCTION_NAME}..."
-            
-            # Crear zip
-            cd $lambda_dir
-            zip -r ../../dist/${LAMBDA_NAME}.zip .
-            cd ../..
-            
-            # Deploy código
-            aws lambda update-function-code \
+
+            # Detectar arquitectura
+            ARCH=$(aws lambda get-function-configuration \
               --function-name "${FUNCTION_NAME}" \
-              --zip-file fileb://dist/${LAMBDA_NAME}.zip || echo "⚠️ Lambda ${FUNCTION_NAME} no existe, saltando"
-            
-            # Esperar
-            aws lambda wait function-updated \
-              --function-name "${FUNCTION_NAME}" 2>/dev/null || true
-            
-            # Merge variables de entorno (no reemplaza las existentes)
+              --query 'Architectures[0]' \
+              --output text 2>/dev/null || echo "x86_64")
+
+            mkdir -p dist/${LAMBDA_NAME}
+
+            if [[ "${{ inputs.use_docker_build }}" == "true" ]]; then
+              cd lambdas/${LAMBDA_NAME}
+              uv export --no-dev --no-hashes --format requirements-txt > requirements.tmp
+              cd ../..
+              docker run --rm \
+                --user $(id -u):$(id -g) \
+                -v $(pwd):/var/task \
+                public.ecr.aws/sam/build-python3.13:latest \
+                /bin/bash -c "./scripts/build.sh ${LAMBDA_NAME} ${ARCH} --docker"
+            fi
+
+            ./scripts/build.sh "${LAMBDA_NAME}" "${ARCH}" 2>/dev/null || \
+              (cd lambdas/${LAMBDA_NAME} && zip -r ../../dist/${LAMBDA_NAME}.zip .)
+
+            ZIP_FILE="dist/${LAMBDA_NAME}.zip"
+
+            if [[ "${{ inputs.use_s3 }}" == "true" ]]; then
+              S3_KEY="${LAMBDA_NAME}/${ENV}/lambda-${{ github.sha }}.zip"
+              aws s3 cp ${ZIP_FILE} s3://${{ inputs.s3_bucket }}/${S3_KEY}
+              aws lambda update-function-code \
+                --function-name "${FUNCTION_NAME}" \
+                --s3-bucket ${{ inputs.s3_bucket }} \
+                --s3-key ${S3_KEY} || echo "⚠️ ${FUNCTION_NAME} no existe, saltando"
+            else
+              aws lambda update-function-code \
+                --function-name "${FUNCTION_NAME}" \
+                --zip-file fileb://${ZIP_FILE} || echo "⚠️ ${FUNCTION_NAME} no existe, saltando"
+            fi
+
+            aws lambda wait function-updated --function-name "${FUNCTION_NAME}" 2>/dev/null || true
+
+            # Merge env vars
             CURRENT_VARS=$(aws lambda get-function-configuration \
               --function-name "${FUNCTION_NAME}" \
               --query 'Environment.Variables' \
               --output json 2>/dev/null || echo '{}')
-            
             echo "✅ ${FUNCTION_NAME} desplegada"
           done
+
+      # ── DEPLOY UNA SOLA LAMBDA (Node.js o con function_name) ─
+      - name: Deploy single lambda
+        if: inputs.function_name != ''
+        run: |
+          FUNCTION_NAME="${{ inputs.function_name }}"
+          ENV="${{ inputs.environment }}"
+          ZIP_FILE="lambda.zip"
+
+          # Buscar el zip generado
+          if [ ! -f "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find dist/ -name "*.zip" | head -1)
+          fi
+
+          if [[ "${{ inputs.use_s3 }}" == "true" ]]; then
+            # Crear bucket si no existe
+            if ! aws s3 ls "s3://${{ inputs.s3_bucket }}" 2>/dev/null; then
+              aws s3 mb "s3://${{ inputs.s3_bucket }}" --region ${{ inputs.aws_region }}
+              aws s3api put-bucket-versioning \
+                --bucket ${{ inputs.s3_bucket }} \
+                --versioning-configuration Status=Enabled
+            fi
+            S3_KEY="${FUNCTION_NAME}/${ENV}/lambda-${{ github.sha }}.zip"
+            aws s3 cp ${ZIP_FILE} s3://${{ inputs.s3_bucket }}/${S3_KEY}
+            aws lambda update-function-code \
+              --function-name "${FUNCTION_NAME}" \
+              --s3-bucket ${{ inputs.s3_bucket }} \
+              --s3-key ${S3_KEY}
+          else
+            aws lambda update-function-code \
+              --function-name "${FUNCTION_NAME}" \
+              --zip-file fileb://${ZIP_FILE}
+          fi
+
+          aws lambda wait function-updated --function-name "${FUNCTION_NAME}"
+
+          # Merge env vars
+          CURRENT_VARS=$(aws lambda get-function-configuration \
+            --function-name "${FUNCTION_NAME}" \
+            --query 'Environment.Variables' \
+            --output json 2>/dev/null || echo '{}')
+
+          if [[ "${{ inputs.publish_version }}" == "true" ]]; then
+            aws lambda publish-version \
+              --function-name "${FUNCTION_NAME}" \
+              --description "Deploy from ${{ github.sha }}"
+            echo "📌 Version published"
+          fi
+
+          echo "✅ ${FUNCTION_NAME} desplegada"
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          echo "## 🚀 Lambda Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Runtime:** ${{ inputs.runtime }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
