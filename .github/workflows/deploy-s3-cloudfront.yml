@@ -1,0 +1,129 @@
+name: Deploy S3 + CloudFront (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+        description: 'develop o production'
+      package_manager:
+        required: false
+        type: string
+        default: 'pnpm'
+        description: 'npm o pnpm'
+      node_version:
+        required: false
+        type: string
+        default: '22'
+      pnpm_version:
+        required: false
+        type: string
+        default: '9'
+      build_command:
+        required: true
+        type: string
+        description: 'Comando de build ej: pnpm build:dev'
+      dist_folder:
+        required: false
+        type: string
+        default: 'dist'
+        description: 'Carpeta de salida del build (dist o out)'
+      aws_region:
+        required: false
+        type: string
+        default: 'us-east-1'
+      invalidate_cache:
+        required: false
+        type: boolean
+        default: true
+        description: 'Invalidar cache de CloudFront despues del deploy'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        if: inputs.package_manager == 'pnpm'
+        uses: pnpm/action-setup@v3
+        with:
+          version: ${{ inputs.pnpm_version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ inputs.package_manager }}
+
+      - name: Install dependencies (pnpm)
+        if: inputs.package_manager == 'pnpm'
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Install dependencies (npm)
+        if: inputs.package_manager == 'npm'
+        run: npm ci
+
+      - name: Build application
+        run: ${{ inputs.build_command }}
+        env:
+          NEXT_PUBLIC_APP_URL: ${{ vars.APP_URL }}
+          VITE_AWS_REGION: ${{ inputs.aws_region }}
+          VITE_USER_POOL_ID: ${{ vars.VITE_USER_POOL_ID }}
+          VITE_USER_POOL_CLIENT_ID: ${{ vars.VITE_USER_POOL_CLIENT_ID }}
+          VITE_ENVIRONMENT: ${{ inputs.environment }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_FACEBOOK_APP_ID: ${{ vars.VITE_FACEBOOK_APP_ID }}
+          VITE_FACEBOOK_CONFIG_ID: ${{ vars.VITE_FACEBOOK_CONFIG_ID }}
+          VITE_CDN_URL: ${{ vars.VITE_CDN_URL }}
+          VITE_WSS_URL: ${{ vars.VITE_WSS_URL }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.environment == 'production' && secrets.AWS_ROLE_ARN_PDN || secrets.AWS_ROLE_ARN_DEV }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Sync static assets to S3 (long cache)
+        run: |
+          aws s3 sync ${{ inputs.dist_folder }}/ s3://${{ vars.S3_BUCKET }} \
+            --delete \
+            --cache-control "public, max-age=31536000, immutable" \
+            --exclude "*.html" \
+            --exclude "*.json" \
+            --exclude "robots.txt" \
+            --exclude "manifest.json"
+
+      - name: Sync HTML and JSON (no cache)
+        run: |
+          aws s3 sync ${{ inputs.dist_folder }}/ s3://${{ vars.S3_BUCKET }} \
+            --cache-control "public, max-age=0, must-revalidate" \
+            --exclude "*" \
+            --include "*.html" \
+            --include "*.json" \
+            --include "robots.txt" \
+            --include "manifest.json"
+
+      - name: Invalidate CloudFront cache
+        if: inputs.invalidate_cache == true
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }} \
+            --paths "/*"
+
+      - name: Deployment summary
+        run: |
+          echo "## 🌐 S3 + CloudFront Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**S3 Bucket:** ${{ vars.S3_BUCKET }}" >> $GITHUB_STEP_SUMMARY
+          echo "**CloudFront:** ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" >> $GITHUB_STEP_SUMMARY
+          echo "**URL:** ${{ vars.APP_URL }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
