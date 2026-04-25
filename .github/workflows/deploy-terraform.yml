@@ -1,0 +1,81 @@
+name: Deploy Terraform (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+        description: 'develop o production'
+      aws_region:
+        required: false
+        type: string
+        default: 'us-east-1'
+      plan_only:
+        required: false
+        type: boolean
+        default: false
+        description: 'Solo plan sin apply'
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.environment == 'production' && secrets.AWS_ROLE_ARN_PDN || secrets.AWS_ROLE_ARN_DEV }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.0'
+          terraform_wrapper: false
+
+      - name: Terraform Init
+        run: make init ENV=${{ inputs.environment }} PROFILE=""
+
+      - name: Terraform Validate
+        run: make validate ENV=${{ inputs.environment }} PROFILE=""
+
+      - name: Terraform Plan
+        run: make plan ENV=${{ inputs.environment }} PROFILE=""
+
+      - name: Terraform Apply
+        if: inputs.plan_only == false
+        run: make apply ENV=${{ inputs.environment }} PROFILE=""
+
+      - name: Setup Infracost
+        if: inputs.plan_only == true
+        uses: infracost/actions/setup@v2
+        with:
+          api-key: ${{ secrets.INFRACOST_API_KEY }}
+
+      - name: Generate Cost Report
+        if: inputs.plan_only == true
+        run: |
+          infracost breakdown \
+            --path environments/${{ inputs.environment }} \
+            --format json \
+            --out-file /tmp/infracost.json
+        continue-on-error: true
+
+      - name: Post Cost Comment
+        if: inputs.plan_only == true && github.event_name == 'pull_request'
+        run: |
+          infracost comment github \
+            --path /tmp/infracost.json \
+            --repo ${{ github.repository }} \
+            --pull-request ${{ github.event.pull_request.number }} \
+            --github-token ${{ secrets.GITHUB_TOKEN }} \
+            --behavior update
+        continue-on-error: true
