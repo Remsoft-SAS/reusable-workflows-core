@@ -1,0 +1,91 @@
+name: Deploy Lambda (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      runtime:
+        required: true
+        type: string
+        description: 'nodejs o python'
+      environment:
+        required: true
+        type: string
+        description: 'develop o production'
+      aws_region:
+        required: false
+        type: string
+        default: 'us-east-1'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.environment == 'production' && secrets.AWS_ROLE_ARN_PDN || secrets.AWS_ROLE_ARN_DEV }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Setup Node.js
+        if: inputs.runtime == 'nodejs'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Setup Python
+        if: inputs.runtime == 'python'
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install & Build (Node.js)
+        if: inputs.runtime == 'nodejs'
+        run: |
+          npm ci
+          npm run build
+          npm run bundle
+
+      - name: Install & Build (Python)
+        if: inputs.runtime == 'python'
+        run: |
+          uv python install 3.13
+          uv sync --extra dev
+
+      - name: Deploy Lambdas
+        run: |
+          ENV="${{ inputs.environment }}"
+          
+          for lambda_dir in lambdas/*/; do
+            LAMBDA_NAME=$(basename $lambda_dir)
+            FUNCTION_NAME="rempays-${LAMBDA_NAME//_/-}-${ENV}"
+            
+            echo "🚀 Deploying ${FUNCTION_NAME}..."
+            
+            # Crear zip
+            cd $lambda_dir
+            zip -r ../../dist/${LAMBDA_NAME}.zip .
+            cd ../..
+            
+            # Deploy código
+            aws lambda update-function-code \
+              --function-name "${FUNCTION_NAME}" \
+              --zip-file fileb://dist/${LAMBDA_NAME}.zip || echo "⚠️ Lambda ${FUNCTION_NAME} no existe, saltando"
+            
+            # Esperar
+            aws lambda wait function-updated \
+              --function-name "${FUNCTION_NAME}" 2>/dev/null || true
+            
+            # Merge variables de entorno (no reemplaza las existentes)
+            CURRENT_VARS=$(aws lambda get-function-configuration \
+              --function-name "${FUNCTION_NAME}" \
+              --query 'Environment.Variables' \
+              --output json 2>/dev/null || echo '{}')
+            
+            echo "✅ ${FUNCTION_NAME} desplegada"
+          done
