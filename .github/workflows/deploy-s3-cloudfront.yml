@@ -82,6 +82,11 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
 
+      - name: Configure Git for Private Access
+        run: |
+          TOKEN="${{ steps.app-token.outputs.token || github.token }}"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+
       - name: Setup pnpm
         if: inputs.package_manager == 'pnpm'
         uses: pnpm/action-setup@v3
