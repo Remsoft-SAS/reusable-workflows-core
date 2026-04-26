@@ -227,4 +227,10 @@ jobs:
       - name: Terraform Apply
         if: inputs.plan_only == false && github.event_name != 'pull_request'
         working-directory: ${{ inputs.stack_path }}
-        run: terraform apply -auto-approve
+        run: |
+          terraform apply -auto-approve
+          echo "## ✅ Deployment Successful (${{ inputs.environment }})" >> $GITHUB_STEP_SUMMARY
+          echo "### 🚀 Outputs" >> $GITHUB_STEP_SUMMARY
+          echo '```hcl' >> $GITHUB_STEP_SUMMARY
+          terraform output -no-color >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
