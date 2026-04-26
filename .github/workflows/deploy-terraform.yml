@@ -75,7 +75,10 @@ jobs:
       - name: Set environment
         id: env
         run: |
-          if [[ "${{ github.ref_name }}" == "main" ]] || [[ "${{ github.base_ref }}" == "main" ]]; then
+          # Si el evento es un PR, el entorno depende de la rama destino
+          # Si es un push, el entorno depende de la rama actual
+          REF_NAME="${{ github.base_ref || github.ref_name }}"
+          if [[ "$REF_NAME" == "main" ]]; then
             echo "environment=production" >> $GITHUB_OUTPUT
             echo "env_suffix=PDN" >> $GITHUB_OUTPUT
           else
@@ -193,30 +196,42 @@ jobs:
           TF_VAR_project: ${{ steps.context.outputs.project }}
           TF_VAR_org: ${{ steps.context.outputs.org }}
 
+      - name: Post Plan Comment
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('${{ inputs.stack_path }}/plan_output.txt', 'utf8');
+            const summary = `### 📋 Terraform Plan Summary (${{ steps.env.outputs.environment }})
+            #### Stack: \`${{ inputs.stack_path }}\`
+            
+            \`\`\`hcl
+            ${plan.split('\n').filter(line => line.match(/^  [+-~]/)).join('\n') || 'No changes detected.'}
+            \`\`\`
+            
+            🚀 **Aprobación**: Fusiona este PR para desplegar los cambios automáticamente.`;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: summary
+            });
+
       - name: Upload Plan Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.run_id }}-${{ inputs.environment }}-tfplan
+          name: ${{ github.run_id }}-${{ steps.env.outputs.environment }}-tfplan
           path: ${{ inputs.stack_path }}/tfplan
           retention-days: 1
-
-      - name: Post Plan to Summary
-        run: |
-          echo "## 📋 Terraform Plan Summary (${{ inputs.environment }})" >> $GITHUB_STEP_SUMMARY
-          echo "### Stack: \`${{ inputs.stack_path }}\`" >> $GITHUB_STEP_SUMMARY
-          echo '```hcl' >> $GITHUB_STEP_SUMMARY
-          cat ${{ inputs.stack_path }}/plan_output.txt | grep -E "^  [+-~]" || echo "No changes detected." >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            echo "⚠️ **ACCION REQUERIDA**: Revisa el plan y aprueba el deployment en la pestaña de Actions." >> $GITHUB_STEP_SUMMARY
-          fi
 
   apply:
     name: "Terraform Apply"
     needs: plan
-    if: inputs.plan_only == false && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Se ejecuta en push (merge) o manual dispatch, pero NUNCA en PR abierto
+    if: inputs.plan_only == false && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -251,10 +266,12 @@ jobs:
       - name: Set environment info
         id: env
         run: |
-          if [[ "${{ inputs.environment }}" == "production" ]]; then
+          if [[ "${{ github.ref_name }}" == "main" ]]; then
             echo "env_suffix=PDN" >> $GITHUB_OUTPUT
+            echo "environment=production" >> $GITHUB_OUTPUT
           else
             echo "env_suffix=DEV" >> $GITHUB_OUTPUT
+            echo "environment=develop" >> $GITHUB_OUTPUT
           fi
 
       - name: Configure AWS credentials
@@ -272,7 +289,7 @@ jobs:
       - name: Download Plan Artifact
         uses: actions/download-artifact@v4
         with:
-          name: ${{ github.run_id }}-${{ inputs.environment }}-tfplan
+          name: ${{ github.run_id }}-${{ steps.env.outputs.environment }}-tfplan
           path: ${{ inputs.stack_path }}
 
       - name: Terraform Init
