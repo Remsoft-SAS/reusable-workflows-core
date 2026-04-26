@@ -41,7 +41,7 @@ jobs:
       pull-requests: write
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
-      AWS_REGION: "us-east-1" # Default region
+      AWS_REGION: "us-east-1"
     
     steps:
       - name: Generate GitHub App Token
@@ -110,7 +110,6 @@ jobs:
       - name: Inject provider and backend
         if: inputs.use_s3_backend == true
         run: |
-          # Determinar nombre del stack basado en el path
           if [ "${{ inputs.stack_path }}" == "." ]; then
             STACK_NAME=$(basename ${{ github.repository }})
           else
@@ -169,9 +168,9 @@ jobs:
             region = "${{ env.AWS_REGION }}"
             default_tags {
               tags = {
-                Project     = "${{ steps.context.outputs.project }}"
+                Project   = "${{ steps.context.outputs.project }}"
                 Environment = "${{ steps.env.outputs.environment }}"
-                ManagedBy   = "remsoft"
+                ManagedBy  = "remsoft"
               }
             }
           }
@@ -197,16 +196,27 @@ jobs:
       - name: Upload Plan Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.stack_path }}-tfplan
+          name: ${{ github.run_id }}-${{ inputs.environment }}-tfplan
           path: ${{ inputs.stack_path }}/tfplan
           retention-days: 1
+
+      - name: Post Plan to Summary
+        run: |
+          echo "## 📋 Terraform Plan Summary (${{ inputs.environment }})" >> $GITHUB_STEP_SUMMARY
+          echo "### Stack: \`${{ inputs.stack_path }}\`" >> $GITHUB_STEP_SUMMARY
+          echo '```hcl' >> $GITHUB_STEP_SUMMARY
+          cat ${{ inputs.stack_path }}/plan_output.txt | grep -E "^  [+-~]" || echo "No changes detected." >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            echo "⚠️ **ACCION REQUERIDA**: Revisa el plan y aprueba el deployment en la pestaña de Actions." >> $GITHUB_STEP_SUMMARY
+          fi
 
   apply:
     name: "Terraform Apply"
     needs: plan
     if: inputs.plan_only == false && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }} # ESTO ACTIVA EL BOTÓN DE APROBACIÓN
+    environment: ${{ inputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -262,7 +272,7 @@ jobs:
       - name: Download Plan Artifact
         uses: actions/download-artifact@v4
         with:
-          name: ${{ inputs.stack_path }}-tfplan
+          name: ${{ github.run_id }}-${{ inputs.environment }}-tfplan
           path: ${{ inputs.stack_path }}
 
       - name: Terraform Init
