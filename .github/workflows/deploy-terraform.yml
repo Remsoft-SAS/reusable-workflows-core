@@ -78,13 +78,20 @@ jobs:
 
       - name: Inject provider and backend
         run: |
-          STACK=$(basename ${{ github.repository }})
+          # Determinar nombre del stack basado en el path
+          if [ "${{ inputs.stack_path }}" == "." ]; then
+            STACK_NAME=$(basename ${{ github.repository }})
+          else
+            STACK_NAME=$(basename "${{ inputs.stack_path }}")
+          fi
+          
           ENV="${{ steps.env.outputs.environment }}"
-          ENV_SHORT="${{ steps.env.outputs.environment_short }}"
+          ENV_SHORT="${{ steps.env.outputs.env_suffix }}"
           BUCKET="${{ steps.context.outputs.bucket }}"
           REGION="${{ env.AWS_REGION }}"
 
-          cat > _provider.tf << EOF
+          # Inyectar el archivo directamente en la carpeta destino
+          cat > "${{ inputs.stack_path }}/_provider.tf" << EOF
           terraform {
             required_version = ">= ${TERRAFORM_VERSION}"
 
@@ -97,7 +104,7 @@ jobs:
 
             backend "s3" {
               bucket       = "${BUCKET}"
-              key          = "${ENV}/${STACK}/terraform.tfstate"
+              key          = "${ENV}/\${STACK_NAME}/terraform.tfstate"
               region       = "${REGION}"
               encrypt      = true
               use_lockfile = true
@@ -112,22 +119,25 @@ jobs:
                 Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${ENV_SHORT}"
                 ManagedBy   = "terraform"
-                Owner       = "${{ vars.ORGANIZATION_NAME || 'rempsoft' }}"
-                Stack       = "${STACK}"
+                Owner       = "${{ vars.ORGANIZATION_NAME || 'remsoft' }}"
+                Stack       = "\${STACK_NAME}"
               }
             }
           }
           EOF
-          echo "✅ Provider injected — stack: ${STACK} env: ${ENV}"
+          echo "✅ Provider injected in: ${{ inputs.stack_path }} (Stack: \${STACK_NAME})"
 
       - name: Terraform Init
+        working-directory: ${{ inputs.stack_path }}
         run: terraform init
 
       - name: Terraform Validate
+        working-directory: ${{ inputs.stack_path }}
         run: terraform validate
 
       - name: Terraform Plan
         id: plan
+        working-directory: ${{ inputs.stack_path }}
         run: |
           terraform plan \
             -var="environment=${{ steps.env.outputs.environment }}" \
@@ -142,8 +152,9 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const plan = fs.readFileSync('plan_output.txt', 'utf8');
-            const stack = '${{ github.repository }}'.split('/').pop();
+            const stackPath = '${{ inputs.stack_path }}';
+            const plan = fs.readFileSync(`${stackPath}/plan_output.txt`, 'utf8');
+            const stack = stackPath === '.' ? '${{ github.repository }}'.split('/').pop() : stackPath.split('/').pop();
             const truncated = plan.length > 4000
               ? '...(truncated)\n' + plan.slice(-4000)
               : plan;
@@ -162,6 +173,7 @@ jobs:
 
       - name: Generate cost report
         if: inputs.plan_only == true && secrets.INFRACOST_API_KEY != ''
+        working-directory: ${{ inputs.stack_path }}
         run: |
           infracost breakdown \
             --path . \
