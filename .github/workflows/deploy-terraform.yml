@@ -120,8 +120,7 @@ jobs:
               tags = {
                 Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${ENV_SHORT}"
-                ManagedBy   = "terraform"
-                Owner       = "${{ vars.ORGANIZATION_NAME || 'rempsoft' }}"
+                ManagedBy   = "remsoft"
                 Stack       = "\${STACK_NAME}"
               }
             }
