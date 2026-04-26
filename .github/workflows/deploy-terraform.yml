@@ -127,7 +127,7 @@ jobs:
 
             backend "s3" {
               bucket       = "${BUCKET}"
-              key          = "${ENV}/\${STACK_NAME}/terraform.tfstate"
+              key          = "${ENV}/${STACK_NAME}/terraform.tfstate"
               region       = "${REGION}"
               encrypt      = true
               use_lockfile = true
