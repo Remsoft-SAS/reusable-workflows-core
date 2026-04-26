@@ -248,6 +248,7 @@ jobs:
 
       - name: Terraform Apply
         if: inputs.plan_only == false
+        working-directory: ${{ inputs.stack_path }}
         run: terraform apply -auto-approve tfplan
 
       - name: Summary
