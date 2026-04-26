@@ -12,7 +12,6 @@ on:
 env:
   TERRAFORM_VERSION: ${{ vars.TF_VERSION || '1.10.0' }}
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  STATE_BUCKET: ${{ vars.STATE_BUCKET || format('{0}-terraform-state', vars.PROJECT_NAME) }}
 
 jobs:
   terraform:
@@ -23,6 +22,26 @@ jobs:
       pull-requests: write
 
     steps:
+      - name: Detect Project Context
+        id: context
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          # Si existe la variable manual, la usamos. Si no, extraemos lo que está antes del '_'
+          PROJECT="${{ vars.PROJECT_NAME }}"
+          if [ -z "$PROJECT" ]; then
+            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          fi
+          
+          # Calcular Bucket de estado
+          BUCKET="${{ vars.STATE_BUCKET }}"
+          if [ -z "$BUCKET" ]; then
+            BUCKET="${PROJECT}-terraform-state"
+          fi
+
+          echo "project=$PROJECT" >> $GITHUB_OUTPUT
+          echo "bucket=$BUCKET" >> $GITHUB_OUTPUT
+          echo "🚀 Project: $PROJECT | Bucket: $BUCKET"
+
       - uses: actions/checkout@v4
 
       - name: Set environment
@@ -39,7 +58,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', vars.PROJECT_NAME, steps.env.outputs.environment == 'production' ? 'PDN' : 'DEV')] }}
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', upper(steps.context.outputs.project), steps.env.outputs.environment == 'production' ? 'PDN' : 'DEV')] }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Setup Terraform
@@ -53,8 +72,8 @@ jobs:
           STACK=$(basename ${{ github.repository }})
           ENV="${{ steps.env.outputs.environment }}"
           ENV_SHORT="${{ steps.env.outputs.environment_short }}"
+          BUCKET="${{ steps.context.outputs.bucket }}"
           REGION="${{ env.AWS_REGION }}"
-          BUCKET="${{ env.STATE_BUCKET }}"
 
           cat > _provider.tf << EOF
           terraform {
@@ -81,7 +100,7 @@ jobs:
 
             default_tags {
               tags = {
-                Project     = "${{ vars.PROJECT_NAME || 'common' }}"
+                Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${ENV_SHORT}"
                 ManagedBy   = "terraform"
                 Owner       = "${{ vars.ORGANIZATION_NAME || 'rempsoft' }}"
