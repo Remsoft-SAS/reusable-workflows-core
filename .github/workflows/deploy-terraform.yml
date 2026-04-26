@@ -198,7 +198,21 @@ jobs:
         id: plan
         working-directory: ${{ inputs.stack_path }}
         run: |
-          terraform plan \
+          # Procesar variables adicionales si existen
+          if [ ! -z '${{ inputs.additional_vars }}' ] && [ '${{ inputs.additional_vars }}' != '{}' ]; then
+            echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
+          fi
+          
+          # Auto-detección de archivos .tfvars por entorno
+          VAR_FILE="${{ steps.env.outputs.environment }}.tfvars"
+          EXTRA_ARGS=""
+          if [ -f "$VAR_FILE" ]; then
+            echo "--- Utilizando archivo de variables: $VAR_FILE ---"
+            EXTRA_ARGS="-var-file=$VAR_FILE"
+          fi
+
+          terraform plan $EXTRA_ARGS \
+            -out=tfplan \
             -no-color 2>&1 | tee plan_output.txt
 
       - name: Post Plan Comment
@@ -228,7 +242,7 @@ jobs:
         if: inputs.plan_only == false && github.event_name != 'pull_request'
         working-directory: ${{ inputs.stack_path }}
         run: |
-          terraform apply -auto-approve
+          terraform apply -auto-approve tfplan
           echo "## ✅ Deployment Successful (${{ inputs.environment }})" >> $GITHUB_STEP_SUMMARY
           echo "### 🚀 Outputs" >> $GITHUB_STEP_SUMMARY
           echo '```hcl' >> $GITHUB_STEP_SUMMARY
