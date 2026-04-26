@@ -141,13 +141,13 @@ jobs:
             });
 
       - name: Setup Infracost
-        if: inputs.plan_only == true
+        if: inputs.plan_only == true && secrets.INFRACOST_API_KEY != ''
         uses: infracost/actions/setup@v2
         with:
           api-key: ${{ secrets.INFRACOST_API_KEY }}
 
       - name: Generate cost report
-        if: inputs.plan_only == true
+        if: inputs.plan_only == true && secrets.INFRACOST_API_KEY != ''
         run: |
           infracost breakdown \
             --path . \
@@ -156,7 +156,7 @@ jobs:
         continue-on-error: true
 
       - name: Post cost comment
-        if: inputs.plan_only == true && github.event_name == 'pull_request'
+        if: inputs.plan_only == true && github.event_name == 'pull_request' && secrets.INFRACOST_API_KEY != ''
         run: |
           infracost comment github \
             --path /tmp/infracost.json \
