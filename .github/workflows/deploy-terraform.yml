@@ -115,7 +115,10 @@ jobs:
 
       - name: Prepare Variables
         run: |
-          echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
+          # Variables de entorno adicionales
+          if [ ! -z '${{ inputs.additional_vars }}' ] && [ '${{ inputs.additional_vars }}' != '{}' ]; then
+            echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
+          fi
           echo "TF_VAR_environment=${{ steps.env.outputs.environment }}" >> $GITHUB_ENV
           echo "TF_VAR_aws_region=${{ env.AWS_REGION }}" >> $GITHUB_ENV
           echo "TF_VAR_project=${{ steps.context.outputs.project }}" >> $GITHUB_ENV
@@ -165,31 +168,6 @@ jobs:
           }
           EOF
 
-      - name: Inject provider only (Bootstrap)
-        if: inputs.use_s3_backend == false
-        run: |
-          cat > "${{ inputs.stack_path }}/_provider.tf" << EOF
-          terraform {
-            required_version = ">= 1.5.0"
-            required_providers {
-              aws = {
-                source  = "hashicorp/aws"
-                version = ">= 5.0"
-              }
-            }
-          }
-          provider "aws" {
-            region = "${{ env.AWS_REGION }}"
-            default_tags {
-              tags = {
-                Project   = "${{ steps.context.outputs.project }}"
-                Environment = "${{ steps.env.outputs.environment }}"
-                ManagedBy  = "remsoft"
-              }
-            }
-          }
-          EOF
-
       - name: Terraform Init
         working-directory: ${{ inputs.stack_path }}
         run: terraform init
@@ -198,12 +176,9 @@ jobs:
         id: plan
         working-directory: ${{ inputs.stack_path }}
         run: |
-          # Procesar variables adicionales si existen
-          if [ ! -z '${{ inputs.additional_vars }}' ] && [ '${{ inputs.additional_vars }}' != '{}' ]; then
-            echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
-          fi
+          set -o pipefail
           
-          # Auto-detección de archivos .tfvars por entorno
+          # Auto-detección de archivos .tfvars
           VAR_FILE="${{ steps.env.outputs.environment }}.tfvars"
           EXTRA_ARGS=""
           if [ -f "$VAR_FILE" ]; then
@@ -211,9 +186,7 @@ jobs:
             EXTRA_ARGS="-var-file=$VAR_FILE"
           fi
 
-          terraform plan $EXTRA_ARGS \
-            -out=tfplan \
-            -no-color 2>&1 | tee plan_output.txt
+          terraform plan $EXTRA_ARGS -out=tfplan -no-color 2>&1 | tee plan_output.txt
 
       - name: Post Plan Comment
         if: github.event_name == 'pull_request'
@@ -242,7 +215,13 @@ jobs:
         if: inputs.plan_only == false && github.event_name != 'pull_request'
         working-directory: ${{ inputs.stack_path }}
         run: |
+          if [ ! -f "tfplan" ]; then
+            echo "::error::Archivo tfplan no encontrado en $(pwd)"
+            ls -la
+            exit 1
+          fi
           terraform apply -auto-approve tfplan
+          
           echo "## ✅ Deployment Successful (${{ inputs.environment }})" >> $GITHUB_STEP_SUMMARY
           echo "### 🚀 Outputs" >> $GITHUB_STEP_SUMMARY
           echo '```hcl' >> $GITHUB_STEP_SUMMARY
