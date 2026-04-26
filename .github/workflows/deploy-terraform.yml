@@ -22,6 +22,11 @@ on:
         type: boolean
         default: false
         description: 'If true, only plan will be executed'
+      additional_vars:
+        required: false
+        type: string
+        default: '{}'
+        description: 'JSON string of additional variables'
 
     secrets:
       INFRACOST_API_KEY:
@@ -75,8 +80,6 @@ jobs:
       - name: Set environment
         id: env
         run: |
-          # Si el evento es un PR, el entorno depende de la rama destino
-          # Si es un push, el entorno depende de la rama actual
           REF_NAME="${{ github.base_ref || github.ref_name }}"
           if [[ "$REF_NAME" == "main" ]]; then
             echo "environment=production" >> $GITHUB_OUTPUT
@@ -109,6 +112,15 @@ jobs:
         with:
           terraform_version: "1.10.0"
           terraform_wrapper: false
+
+      - name: Prepare Additional Variables
+        run: |
+          echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
+        env:
+          TF_VAR_environment: ${{ steps.env.outputs.environment }}
+          TF_VAR_aws_region: "us-east-1"
+          TF_VAR_project: ${{ steps.context.outputs.project }}
+          TF_VAR_org: ${{ steps.context.outputs.org }}
 
       - name: Inject provider and backend
         if: inputs.use_s3_backend == true
@@ -190,11 +202,6 @@ jobs:
           terraform plan \
             -out=tfplan \
             -no-color 2>&1 | tee plan_output.txt
-        env:
-          TF_VAR_environment: ${{ steps.env.outputs.environment }}
-          TF_VAR_aws_region: ${{ env.AWS_REGION }}
-          TF_VAR_project: ${{ steps.context.outputs.project }}
-          TF_VAR_org: ${{ steps.context.outputs.org }}
 
       - name: Post Plan Comment
         if: github.event_name == 'pull_request'
@@ -229,7 +236,6 @@ jobs:
   apply:
     name: "Terraform Apply"
     needs: plan
-    # Se ejecuta en push (merge) o manual dispatch, pero NUNCA en PR abierto
     if: inputs.plan_only == false && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -285,6 +291,14 @@ jobs:
         with:
           terraform_version: "1.10.0"
           terraform_wrapper: false
+
+      - name: Prepare Additional Variables
+        run: |
+          echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
+        env:
+          TF_VAR_environment: ${{ steps.env.outputs.environment }}
+          TF_VAR_aws_region: "us-east-1"
+          TF_VAR_project: ${{ steps.context.outputs.project }}
 
       - name: Download Plan Artifact
         uses: actions/download-artifact@v4
