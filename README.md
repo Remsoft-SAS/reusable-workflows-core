@@ -40,11 +40,16 @@ If your repository doesn't follow the naming convention, create a repository-lev
 ---
 
 ## 📂 Detailed Documentation
-For deep dives into each workflow, see the [docs/](./docs) folder:
-- [Infrastructure (Terraform)](./docs/deploy-terraform.md)
-- [Microservices (Lambda)](./docs/deploy-lambda.md)
-- [Frontend (S3/CloudFront)](./docs/deploy-s3-cloudfront.md)
-- [CI/CD Standard](./docs/ci-node.md)
+For deep dives into each workflow and our architectural strategy, see the [docs/](./docs) folder:
+
+- [🏗️ **Architecture & Strategy (Environments)**](./docs/environments-strategy.md) - **Start here!**
+- [🌍 Infrastructure (Terraform)](./docs/deploy-terraform.md)
+- [λ Microservices (Lambda)](./docs/deploy-lambda.md)
+- [📦 Lambda Layers](./docs/deploy-layer.md)
+- [🌐 Frontend (S3/CloudFront)](./docs/deploy-s3-cloudfront.md)
+- [🚀 CI Node.js](./docs/ci-node.md)
+- [🐍 CI Python](./docs/ci-python.md)
+- [📦 NPM Publishing](./docs/publish-npm.md)
 
 ---
 
