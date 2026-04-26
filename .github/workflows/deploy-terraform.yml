@@ -121,7 +121,7 @@ jobs:
                 Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${ENV_SHORT}"
                 ManagedBy   = "terraform"
-                Owner       = "${{ vars.ORGANIZATION_NAME || 'remsoft' }}"
+                Owner       = "${{ vars.ORGANIZATION_NAME || 'rempsoft' }}"
                 Stack       = "\${STACK_NAME}"
               }
             }
