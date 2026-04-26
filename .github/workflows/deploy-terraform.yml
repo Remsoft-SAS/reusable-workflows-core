@@ -42,16 +42,18 @@ jobs:
         id: context
         run: |
           REPO_NAME="${{ github.event.repository.name }}"
-          # If manual variable exists, use it. Otherwise, extract prefix before '_'
-          PROJECT="${{ vars.PROJECT_NAME }}"
-          if [ -z "$PROJECT" ]; then
-            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
-          fi
           
+          # Extract Org Name (Remsoft-SAS -> remsoft)
+          ORG_NAME=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]' | cut -d'-' -f1)
+          
+          # Extract Project Name (prefix before '_')
+          PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          
+          echo "org=$ORG_NAME" >> $GITHUB_OUTPUT
           echo "project=$PROJECT" >> $GITHUB_OUTPUT
           echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
           echo "bucket=${PROJECT}-terraform-state" >> $GITHUB_OUTPUT
-          echo "🚀 Project: $PROJECT | Bucket: ${PROJECT}-terraform-state"
+          echo "🚀 Org: $ORG_NAME | Project: $PROJECT"
 
       - uses: actions/checkout@v4
 
@@ -120,7 +122,7 @@ jobs:
               tags = {
                 Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${ENV_SHORT}"
-                ManagedBy   = "remsoft"
+                ManagedBy   = "${{ steps.context.outputs.org }}"
                 Stack       = "\${STACK_NAME}"
               }
             }
