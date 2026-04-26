@@ -10,7 +10,7 @@ on:
       layer_name:
         required: true
         type: string
-        description: 'Nombre del layer ej: rempays-core'
+        description: 'Nombre del layer ej: core-utils'
       node_version:
         required: false
         type: string

@@ -12,7 +12,7 @@ on:
 env:
   TERRAFORM_VERSION: ${{ vars.TF_VERSION || '1.10.0' }}
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  STATE_BUCKET: ${{ vars.STATE_BUCKET || 'rempays-terraform-state' }}
+  STATE_BUCKET: ${{ vars.STATE_BUCKET || format('{0}-terraform-state', vars.PROJECT_NAME) }}
 
 jobs:
   terraform:
@@ -81,7 +81,7 @@ jobs:
 
             default_tags {
               tags = {
-                Project     = "rempays"
+                Project     = "${{ vars.PROJECT_NAME || 'common' }}"
                 Environment = "${ENV_SHORT}"
                 ManagedBy   = "terraform"
                 Owner       = "rempsoft"

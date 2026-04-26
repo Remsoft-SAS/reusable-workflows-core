@@ -31,7 +31,8 @@ on:
       s3_bucket:
         required: false
         type: string
-        default: 'rempays-lambda-deployments'
+        default: ''
+        description: 'Bucket S3 de despliegue. Si no se provee, se usa {PROJECT_NAME}-lambda-deployments'
       publish_version:
         required: false
         type: boolean
@@ -154,9 +155,10 @@ jobs:
         if: inputs.runtime == 'python' && inputs.function_name == ''
         run: |
           ENV="${{ inputs.environment }}"
+          PROJECT="${{ vars.PROJECT_NAME || 'common' }}"
           for lambda_dir in lambdas/*/; do
             LAMBDA_NAME=$(basename $lambda_dir)
-            FUNCTION_NAME="rempays-${LAMBDA_NAME//_/-}-${ENV}"
+            FUNCTION_NAME="${PROJECT}-${LAMBDA_NAME//_/-}-${ENV}"
             echo "🚀 Deploying ${FUNCTION_NAME}..."
 
             # Detectar arquitectura
@@ -222,18 +224,19 @@ jobs:
           fi
 
           if [[ "${{ inputs.use_s3 }}" == "true" ]]; then
+            BUCKET="${{ inputs.s3_bucket || format('{0}-lambda-deployments', vars.PROJECT_NAME) }}"
             # Crear bucket si no existe
-            if ! aws s3 ls "s3://${{ inputs.s3_bucket }}" 2>/dev/null; then
-              aws s3 mb "s3://${{ inputs.s3_bucket }}" --region ${{ inputs.aws_region }}
+            if ! aws s3 ls "s3://${BUCKET}" 2>/dev/null; then
+              aws s3 mb "s3://${BUCKET}" --region ${{ inputs.aws_region }}
               aws s3api put-bucket-versioning \
-                --bucket ${{ inputs.s3_bucket }} \
+                --bucket ${BUCKET} \
                 --versioning-configuration Status=Enabled
             fi
             S3_KEY="${FUNCTION_NAME}/${ENV}/lambda-${{ github.sha }}.zip"
-            aws s3 cp ${ZIP_FILE} s3://${{ inputs.s3_bucket }}/${S3_KEY}
+            aws s3 cp ${ZIP_FILE} s3://${BUCKET}/${S3_KEY}
             aws lambda update-function-code \
               --function-name "${FUNCTION_NAME}" \
-              --s3-bucket ${{ inputs.s3_bucket }} \
+              --s3-bucket ${BUCKET} \
               --s3-key ${S3_KEY}
           else
             aws lambda update-function-code \
