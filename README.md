@@ -2,89 +2,48 @@
 
 A centralized library of production-ready GitHub Action workflows for CI/CD. This repository standardizes building, testing, and deploying across the entire organization.
 
-## 🚀 Overview
+## 🚀 Multi-Project Architecture (Single Organization)
 
-These workflows are designed to be called from other repositories. They handle AWS authentication, environment detection (dev/prod), and industry-standard deployment patterns.
+Since all projects (Rempays, Client-B, etc.) live in the same GitHub Organization, we use **Variables** and **Naming Conventions** to keep them isolated.
 
-## 🛠️ Global Prerequisites
+### 1. Global Variables (Organization Level)
+Set these once in `Organization Settings > Secrets and variables > Actions`:
+- `TF_VERSION`: (e.g., `1.10.0`) - Used by `deploy-terraform.yml`.
+- `AWS_REGION`: (e.g., `us-east-1`) - Used by all AWS workflows.
 
-For these workflows to work correctly, ensure the following are configured in your GitHub Organization or Repository:
+### 2. Project Variables (Repository Level)
+Set these in each repository to identify the project:
+- `PROJECT_NAME`: (e.g., `rempays`) - **CRITICAL**. Used to prefix S3 buckets, IAM roles, and resource tags.
 
-### Variables
-- `PROJECT_NAME`: (Required) The base name of the project (e.g., `rempays`).
-- `AWS_REGION`: (Optional) Default is `us-east-1`.
-- `STATE_BUCKET`: (Optional) Bucket for Terraform state.
-
-### Secrets
-- `AWS_ROLE_ARN_DEV`: OIDC Role for Development.
-- `AWS_ROLE_ARN_PDN`: OIDC Role for Production.
-
----
-
-## 📦 Available Workflows
-
-### 1. Terraform Deployment (`deploy-terraform.yml`)
-Automates `terraform plan` and `apply` with environment-specific state management.
-
-**Usage:**
-```yaml
-jobs:
-  terraform:
-    uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/deploy-terraform.yml@main
-    with:
-      plan_only: ${{ github.event_name == 'pull_request' }}
-    secrets: inherit
-```
-
-### 2. Lambda Deployment (`deploy-lambda.yml`)
-Supports single or multiple Lambda functions in a single repository (Node.js or Python).
-
-**Usage:**
-```yaml
-jobs:
-  deploy:
-    uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/deploy-lambda.yml@main
-    with:
-      runtime: nodejs
-      environment: production
-    secrets: inherit
-```
-
-### 3. S3 + CloudFront Deployment (`deploy-s3-cloudfront.yml`)
-Optimized for Next.js, Vite, or any static frontend. Handles cache invalidation automatically.
-
-**Usage:**
-```yaml
-jobs:
-  frontend:
-    uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/deploy-s3-cloudfront.yml@main
-    with:
-      environment: develop
-      build_command: pnpm build
-    secrets: inherit
-```
-
-### 4. Node.js CI (`ci-node.yml`)
-Standardized Linting, Testing, and Building for Node.js projects.
-
-**Usage:**
-```yaml
-jobs:
-  ci:
-    uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/ci-node.yml@main
-    with:
-      node_version: '22'
-    secrets: inherit
-```
-
-### 5. NPM Publish (`publish-npm.yml`)
-Handles versioning, publishing to NPM registry, and GitHub Releases.
+> [!TIP]
+> **Automatic Filtering**: In Organization Settings, you can set a variable (like `AWS_ROLE_ARN_PDN`) and configure "Repository access" to a "Selected repositories" list or use a naming pattern (e.g., `rempays-*`).
 
 ---
 
-## 🔐 Security
-- **OIDC Authentication**: No long-lived AWS keys required. All workflows use IAM Roles.
-- **Least Privilege**: Workflows only request the permissions necessary for their specific tasks.
+## 📊 Workflow Requirements Matrix
 
-## 📄 License
-Managed by Remsoft SAS. Internal Use Only.
+| Workflow | Required Variables | Required Secrets |
+|---|---|---|
+| `deploy-terraform.yml` | `PROJECT_NAME`, `STATE_BUCKET` | `AWS_ROLE_ARN_DEV/PDN` |
+| `deploy-lambda.yml` | `PROJECT_NAME` | `AWS_ROLE_ARN_DEV/PDN` |
+| `deploy-s3-cloudfront.yml` | `S3_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID` | `AWS_ROLE_ARN_DEV/PDN` |
+| `ci-node.yml` | `NODE_VERSION` | `DATABASE_URL` (Optional) |
+| `publish-npm.yml` | `PACKAGE_NAME` | `NPM_TOKEN`, `GITHUB_TOKEN` |
+
+---
+
+## 📂 Detailed Documentation
+For deep dives into each workflow, see the [docs/](./docs) folder:
+- [Infrastructure (Terraform)](./docs/deploy-terraform.md)
+- [Microservices (Lambda)](./docs/deploy-lambda.md)
+- [Frontend (S3/CloudFront)](./docs/deploy-s3-cloudfront.md)
+- [CI/CD Standard](./docs/ci-node.md)
+
+---
+
+## 📝 Best Practices
+1. **Always use `secrets: inherit`**: This ensures the reusable workflow has access to the secrets defined in the calling repository.
+2. **Tagging**: All resources deployed via these workflows will be tagged with `Project: ${PROJECT_NAME}` automatically.
+3. **Branching**:
+   - `main` branch -> Production environment.
+   - `develop` branch -> Develop environment.
