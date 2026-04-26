@@ -1,18 +1,12 @@
-name: Deploy Terraform (Reusable)
+name: "Terraform Deployment (Reusable)"
 
 on:
   workflow_call:
     inputs:
-      plan_only:
-        required: false
-        type: boolean
-        default: false
-        description: 'true para CI (plan), false para CD (apply)'
       environment:
-        required: false
+        required: true
         type: string
-        default: ''
-        description: 'Manual environment override'
+        description: 'Target environment: develop or production'
       stack_path:
         required: false
         type: string
@@ -23,6 +17,11 @@ on:
         type: boolean
         default: true
         description: 'Inject S3 backend configuration'
+      plan_only:
+        required: false
+        type: boolean
+        default: false
+        description: 'If true, only plan will be executed'
 
     secrets:
       INFRACOST_API_KEY:
@@ -32,21 +31,18 @@ on:
       BOT_PRIVATE_KEY:
         required: false
 
-env:
-  TERRAFORM_VERSION: ${{ vars.TF_VERSION || '1.10.0' }}
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-
 jobs:
-  terraform:
+  plan:
+    name: "Terraform Plan"
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: read
       pull-requests: write
     env:
-      INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
-
+      AWS_REGION: "us-east-1" # Default region
+    
     steps:
       - name: Generate GitHub App Token
         id: app-token
@@ -60,13 +56,12 @@ jobs:
       - name: Detect Project Context
         id: context
         run: |
-          REPO_NAME="${{ github.event.repository.name }}"
-          
-          # Extract Org Name (Remsoft-SAS -> remsoft)
-          ORG_NAME=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]' | cut -d'-' -f1)
-          
-          # Extract Project Name (prefix before '_')
-          PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          ORG_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f1)
+          REPO_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f2)
+          PROJECT="${{ vars.PROJECT_NAME }}"
+          if [ -z "$PROJECT" ]; then
+            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          fi
           
           echo "org=$ORG_NAME" >> $GITHUB_OUTPUT
           echo "project=$PROJECT" >> $GITHUB_OUTPUT
@@ -74,6 +69,8 @@ jobs:
           echo "🚀 Org: $ORG_NAME | Project: $PROJECT"
 
       - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Set environment
         id: env
@@ -101,13 +98,13 @@ jobs:
 
       - name: Configure Git for Private Modules
         run: |
-          TOKEN="${{ steps.app-token.outputs.token || secrets.GH_PAT || github.token }}"
+          TOKEN="${{ steps.app-token.outputs.token || github.token }}"
           git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_version: "1.10.0"
           terraform_wrapper: false
 
       - name: Inject provider and backend
@@ -121,52 +118,46 @@ jobs:
           fi
           
           ENV="${{ steps.env.outputs.environment }}"
-          ENV_SHORT="${{ steps.env.outputs.env_suffix }}"
           BUCKET="${{ steps.bucket.outputs.name }}"
           REGION="${{ env.AWS_REGION }}"
 
-          # Inyectar el archivo directamente en la carpeta destino
           cat > "${{ inputs.stack_path }}/_provider.tf" << EOF
           terraform {
-            required_version = ">= ${TERRAFORM_VERSION}"
-
+            required_version = ">= 1.5.0"
             required_providers {
               aws = {
                 source  = "hashicorp/aws"
                 version = ">= 5.0"
               }
             }
-
             backend "s3" {
               bucket       = "${BUCKET}"
               key          = "${ENV}/${STACK_NAME}/terraform.tfstate"
               region       = "${REGION}"
               encrypt      = true
               use_lockfile = true
+              dynamodb_table = "${BUCKET/states/lock}"
             }
           }
-
           provider "aws" {
             region = "${REGION}"
-
             default_tags {
               tags = {
                 Project     = "${{ steps.context.outputs.project }}"
-                Environment = "${ENV_SHORT}"
-                ManagedBy   = "${{ steps.context.outputs.org }}"
+                Environment = "${ENV}"
+                ManagedBy   = "remsoft"
                 Stack       = "${STACK_NAME}"
               }
             }
           }
           EOF
-          echo "✅ Provider injected in: ${{ inputs.stack_path }} (Stack: ${STACK_NAME})"
 
       - name: Inject provider only (Bootstrap)
         if: inputs.use_s3_backend == false
         run: |
           cat > "${{ inputs.stack_path }}/_provider.tf" << EOF
           terraform {
-            required_version = ">= ${TERRAFORM_VERSION}"
+            required_version = ">= 1.5.0"
             required_providers {
               aws = {
                 source  = "hashicorp/aws"
@@ -178,10 +169,9 @@ jobs:
             region = "${{ env.AWS_REGION }}"
             default_tags {
               tags = {
-                Project   = "${{ steps.context.outputs.project }}"
+                Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${{ steps.env.outputs.environment }}"
-                ManagedBy  = "remsoft"
-                Repository = "${{ github.repository }}"
+                ManagedBy   = "remsoft"
               }
             }
           }
@@ -191,10 +181,6 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: terraform init
 
-      - name: Terraform Validate
-        working-directory: ${{ inputs.stack_path }}
-        run: terraform validate
-
       - name: Terraform Plan
         id: plan
         working-directory: ${{ inputs.stack_path }}
@@ -202,72 +188,87 @@ jobs:
           terraform plan \
             -out=tfplan \
             -no-color 2>&1 | tee plan_output.txt
-          echo "exitcode=${PIPESTATUS[0]}" >> $GITHUB_OUTPUT
         env:
           TF_VAR_environment: ${{ steps.env.outputs.environment }}
           TF_VAR_aws_region: ${{ env.AWS_REGION }}
           TF_VAR_project: ${{ steps.context.outputs.project }}
           TF_VAR_org: ${{ steps.context.outputs.org }}
-          TF_VAR_stack_name: ${{ steps.context.outputs.stack_name }}
 
-      - name: Post plan comment on PR
-        if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+      - name: Upload Plan Artifact
+        uses: actions/upload-artifact@v4
         with:
-          script: |
-            const fs = require('fs');
-            const stackPath = '${{ inputs.stack_path }}';
-            const plan = fs.readFileSync(`${stackPath}/plan_output.txt`, 'utf8');
-            const stack = stackPath === '.' ? '${{ github.repository }}'.split('/').pop() : stackPath.split('/').pop();
-            const truncated = plan.length > 4000
-              ? '...(truncated)\n' + plan.slice(-4000)
-              : plan;
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `## 🏗️ Terraform Plan — \`${stack}\` (\`${{ steps.env.outputs.environment }}\`)\n\`\`\`hcl\n${truncated}\n\`\`\``
-            });
+          name: ${{ inputs.stack_path }}-tfplan
+          path: ${{ inputs.stack_path }}/tfplan
+          retention-days: 1
 
-      - name: Setup Infracost
-        if: inputs.plan_only == true && env.INFRACOST_API_KEY != ''
-        uses: infracost/actions/setup@v2
+  apply:
+    name: "Terraform Apply"
+    needs: plan
+    if: inputs.plan_only == false && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }} # ESTO ACTIVA EL BOTÓN DE APROBACIÓN
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
+      AWS_REGION: "us-east-1"
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: env.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
         with:
-          api-key: ${{ env.INFRACOST_API_KEY }}
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
 
-      - name: Generate cost report
-        if: inputs.plan_only == true && env.INFRACOST_API_KEY != ''
+      - name: Detect Project Context
+        id: context
+        run: |
+          REPO_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f2)
+          PROJECT="${{ vars.PROJECT_NAME }}"
+          if [ -z "$PROJECT" ]; then
+            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          fi
+          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Set environment info
+        id: env
+        run: |
+          if [[ "${{ inputs.environment }}" == "production" ]]; then
+            echo "env_suffix=PDN" >> $GITHUB_OUTPUT
+          else
+            echo "env_suffix=DEV" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, steps.env.outputs.env_suffix)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.0"
+          terraform_wrapper: false
+
+      - name: Download Plan Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.stack_path }}-tfplan
+          path: ${{ inputs.stack_path }}
+
+      - name: Terraform Init
         working-directory: ${{ inputs.stack_path }}
-        run: |
-          infracost breakdown \
-            --path . \
-            --format json \
-            --out-file /tmp/infracost.json
-        continue-on-error: true
-
-      - name: Post cost comment
-        if: inputs.plan_only == true && github.event_name == 'pull_request' && env.INFRACOST_API_KEY != ''
-        run: |
-          infracost comment github \
-            --path /tmp/infracost.json \
-            --repo ${{ github.repository }} \
-            --pull-request ${{ github.event.pull_request.number }} \
-            --github-token ${{ secrets.GITHUB_TOKEN }} \
-            --behavior update
-        continue-on-error: true
+        run: terraform init
 
       - name: Terraform Apply
-        if: inputs.plan_only == false
         working-directory: ${{ inputs.stack_path }}
         run: terraform apply -auto-approve tfplan
-
-      - name: Summary
-        if: always()
-        run: |
-          STACK=$(basename ${{ github.repository }})
-          echo "## 🏗️ Terraform Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Stack:** ${STACK}" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** ${{ steps.env.outputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Action:** ${{ inputs.plan_only == true && 'Plan only' || 'Apply' }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
-          echo "**State:** s3://${{ env.STATE_BUCKET }}/${{ steps.env.outputs.environment }}/${STACK}/terraform.tfstate" >> $GITHUB_STEP_SUMMARY
