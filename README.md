@@ -43,6 +43,7 @@ If your repository doesn't follow the naming convention, create a repository-lev
 For deep dives into each workflow and our architectural strategy, see the [docs/](./docs) folder:
 
 - [🏗️ **Architecture & Strategy (Environments)**](./docs/environments-strategy.md) - **Start here!**
+- [🧩 **Agnostic Infrastructure (Centralized Stacks)**](./docs/agnostic-infrastructure.md) - Explains how to use [IaC-core](https://github.com/Remsoft-SAS/IaC-core) stacks.
 - [🌍 Infrastructure (Terraform)](./docs/deploy-terraform.md)
 - [λ Microservices (Lambda)](./docs/deploy-lambda.md)
 - [📦 Lambda Layers](./docs/deploy-layer.md)
