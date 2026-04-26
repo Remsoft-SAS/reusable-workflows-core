@@ -37,8 +37,8 @@ on:
         required: false
 
 jobs:
-  plan:
-    name: "Terraform Plan"
+  terraform:
+    name: "Terraform Execution"
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -113,14 +113,13 @@ jobs:
           terraform_version: "1.10.0"
           terraform_wrapper: false
 
-      - name: Prepare Additional Variables
+      - name: Prepare Variables
         run: |
           echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
-        env:
-          TF_VAR_environment: ${{ steps.env.outputs.environment }}
-          TF_VAR_aws_region: "us-east-1"
-          TF_VAR_project: ${{ steps.context.outputs.project }}
-          TF_VAR_org: ${{ steps.context.outputs.org }}
+          echo "TF_VAR_environment=${{ steps.env.outputs.environment }}" >> $GITHUB_ENV
+          echo "TF_VAR_aws_region=${{ env.AWS_REGION }}" >> $GITHUB_ENV
+          echo "TF_VAR_project=${{ steps.context.outputs.project }}" >> $GITHUB_ENV
+          echo "TF_VAR_org=${{ steps.context.outputs.org }}" >> $GITHUB_ENV
 
       - name: Inject provider and backend
         if: inputs.use_s3_backend == true
@@ -200,7 +199,6 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: |
           terraform plan \
-            -out=tfplan \
             -no-color 2>&1 | tee plan_output.txt
 
       - name: Post Plan Comment
@@ -226,90 +224,7 @@ jobs:
               body: summary
             });
 
-      - name: Upload Plan Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ github.run_id }}-${{ steps.env.outputs.environment }}-tfplan
-          path: ${{ inputs.stack_path }}/tfplan
-          retention-days: 1
-
-  apply:
-    name: "Terraform Apply"
-    needs: plan
-    if: inputs.plan_only == false && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: read
-    env:
-      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
-      AWS_REGION: "us-east-1"
-
-    steps:
-      - name: Generate GitHub App Token
-        id: app-token
-        if: env.BOT_APP_ID != ''
-        uses: actions/create-github-app-token@v1
-        with:
-          app-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-
-      - name: Detect Project Context
-        id: context
-        run: |
-          REPO_NAME=$(echo "${{ github.repository }}" | cut -d'/' -f2)
-          PROJECT="${{ vars.PROJECT_NAME }}"
-          if [ -z "$PROJECT" ]; then
-            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
-          fi
-          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
-
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
-
-      - name: Set environment info
-        id: env
-        run: |
-          if [[ "${{ github.ref_name }}" == "main" ]]; then
-            echo "env_suffix=PDN" >> $GITHUB_OUTPUT
-            echo "environment=production" >> $GITHUB_OUTPUT
-          else
-            echo "env_suffix=DEV" >> $GITHUB_OUTPUT
-            echo "environment=develop" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, steps.env.outputs.env_suffix)] }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: "1.10.0"
-          terraform_wrapper: false
-
-      - name: Prepare Additional Variables
-        run: |
-          echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
-        env:
-          TF_VAR_environment: ${{ steps.env.outputs.environment }}
-          TF_VAR_aws_region: "us-east-1"
-          TF_VAR_project: ${{ steps.context.outputs.project }}
-
-      - name: Download Plan Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ github.run_id }}-${{ steps.env.outputs.environment }}-tfplan
-          path: ${{ inputs.stack_path }}
-
-      - name: Terraform Init
-        working-directory: ${{ inputs.stack_path }}
-        run: terraform init
-
       - name: Terraform Apply
+        if: inputs.plan_only == false && github.event_name != 'pull_request'
         working-directory: ${{ inputs.stack_path }}
-        run: terraform apply -auto-approve tfplan
+        run: terraform apply -auto-approve
