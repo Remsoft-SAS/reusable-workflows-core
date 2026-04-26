@@ -194,11 +194,15 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: |
           terraform plan \
-            -var="environment=${{ steps.env.outputs.environment }}" \
-            -var="aws_region=${{ env.AWS_REGION }}" \
             -out=tfplan \
             -no-color 2>&1 | tee plan_output.txt
           echo "exitcode=${PIPESTATUS[0]}" >> $GITHUB_OUTPUT
+        env:
+          TF_VAR_environment: ${{ steps.env.outputs.environment }}
+          TF_VAR_aws_region: ${{ env.AWS_REGION }}
+          TF_VAR_project: ${{ steps.context.outputs.project }}
+          TF_VAR_org: ${{ steps.context.outputs.org }}
+          TF_VAR_stack_name: ${{ steps.context.outputs.stack_name }}
 
       - name: Post plan comment on PR
         if: github.event_name == 'pull_request'
