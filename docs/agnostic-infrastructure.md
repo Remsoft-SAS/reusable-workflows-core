@@ -7,41 +7,27 @@ This guide explains how to leverage centralized infrastructure stacks from `IaC-
 
 ## 🏗️ Philosophy: Don't Repeat Yourself (DRY)
 
-Instead of maintaining complex Terraform code in every project's `infra-base` repository, we keep the logic in `IaC-core/stacks`. Your project-specific repository should only act as a "caller."
+Instead of maintaining complex Terraform code in every project, we keep the logic in **`IaC-base/stacks`**. Your project-specific repository should only act as a "caller."
 
 ## 🚀 Setting up a New Project Base
 
-### 1. Create a Repository
-Create a repository following the convention: `projectname_iac-base`.
-
-### 2. Standard Structure
-Your repository should only contain the following structure:
-```text
-stacks/
-  ├── bootstrap/
-  │   └── main.tf  <-- Calls Core Bootstrap
-  └── dns-certificates/
-      └── main.tf  <-- Calls Core DNS/SSL
-```
-
-### 3. Example: Calling the DNS Stack
-In your `stacks/dns-certificates/main.tf`, simply add:
+### 1. Structure
+Your infrastructure code only needs to call the stacks:
 
 ```hcl
 module "dns_certificates" {
-  source = "git::https://github.com/Remsoft-SAS/IaC-core.git//stacks/dns-certificates?ref=main"
+  source = "git::https://github.com/Remsoft-SAS/IaC-base.git//stacks/dns-certificates?ref=main"
 
   domain_name = "yourproject.com"
   environment = var.environment
-  aws_region  = "us-east-1"
 }
 ```
 
-## 🛠️ Available Stacks in `IaC-core`
+## 🛠️ Available Stacks in `IaC-base`
 
 | Stack | Purpose |
 |---|---|
-| `bootstrap` | Creates the Terraform State S3 Bucket and OIDC IAM Roles. |
+| `bootstrap` | Creates the Terraform State S3 Bucket and DynamoDB Lock Table. |
 | `dns-certificates` | Manages Route53 Zones and global Wildcard SSL Certificates. |
 
 ## 🔑 Why this approach?
