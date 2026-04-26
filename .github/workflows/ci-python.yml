@@ -57,13 +57,8 @@ jobs:
           export PYTHONPATH=$PYTHONPATH:${{ inputs.python_path }}
           uv run pytest ${{ inputs.test_path }} -v
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           ENVIRONMENT: test
           LOG_LEVEL: INFO
-          CHATS_TABLE: ${{ vars.CHATS_TABLE }}
-          CDN_ENDPOINT: ${{ vars.CDN_ENDPOINT || secrets.CDN_ENDPOINT }}
 
       - name: CI Summary
         if: always()
