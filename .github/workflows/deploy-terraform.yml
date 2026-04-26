@@ -8,6 +8,20 @@ on:
         type: boolean
         default: false
         description: 'true para CI (plan), false para CD (apply)'
+      environment:
+        required: false
+        type: string
+        default: ''
+        description: 'Manual environment override'
+      stack_path:
+        required: false
+        type: string
+        default: '.'
+        description: 'Path to the terraform stack'
+
+    secrets:
+      INFRACOST_API_KEY:
+        required: false
 
 env:
   TERRAFORM_VERSION: ${{ vars.TF_VERSION || '1.10.0' }}
