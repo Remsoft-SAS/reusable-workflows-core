@@ -7,19 +7,22 @@ This workflow automates the infrastructure lifecycle using Terraform. It handles
 
 ## 📥 Inputs
 
-| Name | Description | Type | Default | Required |
+| Name | Description | Type | Required | Default |
 |---|---|---|---|---|
-| `plan_only` | If true, only runs `terraform plan`. If false, runs `apply`. | `boolean` | `false` | No |
+| `plan_only` | If true, only runs `terraform plan`. | `boolean` | No | `false` |
 
-## 🔐 Required Secrets
+---
+[⬅️ Back to README](../README.md)
 
-The following secrets must be available in the calling repository:
-- `AWS_ROLE_ARN_DEV`: IAM Role ARN for development environment.
-- `AWS_ROLE_ARN_PDN`: IAM Role ARN for production environment.
+## 🔐 Required Secrets (Org Level)
+
+The workflow automatically picks the role based on the naming convention:
+- `${PROJECT_NAME}_ROLE_ARN_DEV`
+- `${PROJECT_NAME}_ROLE_ARN_PDN`
 
 ## ⚙️ Global Variables (Vars)
 
-- `PROJECT_NAME`: Used for tagging and default state bucket naming.
+- `PROJECT_NAME`: Automatically detected from repo name or set manually.
 - `AWS_REGION`: AWS region for deployment (default: `us-east-1`).
 - `STATE_BUCKET`: Overrides the default state bucket name.
 

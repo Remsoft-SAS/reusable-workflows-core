@@ -7,13 +7,17 @@ Standardized Continuous Integration for Python projects. It uses `astral-sh/uv` 
 
 ## 📥 Inputs
 
-| Name | Description | Type | Default |
-|---|---|---|---|
-| `python_version` | Python version to install | `string` | `3.13` |
-| `run_tests` | Run `pytest` | `boolean` | `true` |
-| `run_lint` | Run `ruff` check | `boolean` | `true` |
-| `test_path` | Path to the tests directory | `string` | `tests` |
-| `python_path` | Additional PYTHONPATH entries | `string` | `''` |
+| Name | Description | Type | Required | Default |
+|---|---|---|---|---|
+| `python_version` | Python version to install | `string` | No | `3.13` |
+| `run_tests` | Run `pytest` | `boolean` | No | `true` |
+| `run_lint` | Run `ruff` check | `boolean` | No | `true` |
+| `test_path` | Path to the tests directory | `string` | No | `tests` |
+
+| `python_path` | Additional PYTHONPATH entries | `string` | No | `''` |
+
+---
+[⬅️ Back to README](../README.md)
 
 ## ⚙️ Features
 - **Fast Setup**: Uses `uv` to install dependencies in seconds.

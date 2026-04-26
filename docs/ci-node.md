@@ -7,13 +7,16 @@ Standardized Continuous Integration for Node.js projects. Handles linting, testi
 
 ## 📥 Inputs
 
-| Name | Description | Type | Default |
-|---|---|---|---|
-| `node_version` | Node.js version | `string` | `22` |
-| `package_manager` | `npm` or `pnpm` | `string` | `npm` |
-| `run_tests` | Run `npm test` | `boolean` | `true` |
-| `run_lint` | Run `npm run lint` | `boolean` | `true` |
-| `upload_artifact` | Upload `dist` folder as artifact | `boolean` | `false` |
+| Name | Description | Type | Required | Default |
+|---|---|---|---|---|
+| `node_version` | Node.js version | `string` | No | `22` |
+| `package_manager` | `npm` or `pnpm` | `string` | No | `npm` |
+| `run_tests` | Run tests script | `boolean` | No | `true` |
+| `run_lint` | Run lint script | `boolean` | No | `true` |
+| `upload_artifact` | Upload build output | `boolean` | No | `false` |
+
+---
+[⬅️ Back to README](../README.md)
 
 ## 📝 Usage Example
 

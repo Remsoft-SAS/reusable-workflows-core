@@ -7,13 +7,16 @@ A versatile workflow for deploying AWS Lambda functions. It supports both Node.j
 
 ## 📥 Inputs
 
-| Name | Description | Type | Required |
-|---|---|---|---|
-| `runtime` | Language runtime: `nodejs` or `python` | `string` | **Yes** |
-| `environment` | Target environment: `develop` or `production` | `string` | **Yes** |
-| `function_name` | Name of the Lambda function (required for single-function repos) | `string` | No |
-| `use_s3` | If true, uploads the ZIP to S3 before deploying | `boolean` | No (default: `false`) |
-| `python_version` | Python version (if using python runtime) | `string` | No (default: `3.13`) |
+| Name | Description | Type | Required | Default |
+|---|---|---|---|---|
+| `runtime` | Language runtime: `nodejs` or `python` | `string` | **Yes** | - |
+| `environment` | Target environment: `develop` or `production` | `string` | **Yes** | - |
+| `function_name` | Name of the Lambda function | `string` | No | - |
+| `use_s3` | If true, uploads the ZIP to S3 | `boolean` | No | `false` |
+| `python_version` | Python version | `string` | No | `3.13` |
+
+---
+[⬅️ Back to README](../README.md)
 
 ## ⚙️ Logic
 - **Single Function**: If `function_name` is provided, it deploys that specific function.

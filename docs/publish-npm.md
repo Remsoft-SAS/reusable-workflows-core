@@ -7,11 +7,14 @@ Automates the lifecycle of an NPM package, including version bumping for beta re
 
 ## 📥 Inputs
 
-| Name | Description | Type | Default | Required |
+| Name | Description | Type | Required | Default |
 |---|---|---|---|---|
-| `package_name` | Full name of the package (e.g., `@org/lib`) | `string` | - | **Yes** |
-| `node_version` | Node.js version | `string` | `22` | No |
-| `run_migrations` | Run DB migrations after publishing | `boolean` | `false` | No |
+| `package_name` | Full name of the package | `string` | **Yes** | - |
+| `node_version` | Node.js version | `string` | No | `22` |
+| `run_migrations` | Run migrations after publishing | `boolean` | No | `false` |
+
+---
+[⬅️ Back to README](../README.md)
 
 ## ⚙️ Logic
 - **Develop Branch**: Automatically bumps the version to `x.x.x-beta.N` and publishes to the `beta` tag on NPM.

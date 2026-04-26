@@ -7,12 +7,15 @@ Automates the creation and deployment of AWS Lambda Layers, with an intelligent 
 
 ## 📥 Inputs
 
-| Name | Description | Type | Required |
-|---|---|---|---|
-| `layer_name` | Base name of the layer | `string` | **Yes** |
-| `environment` | `develop` or `production` | `string` | **Yes** |
-| `update_functions` | Automatically update functions using this layer | `boolean` | No (default: `true`) |
-| `compatible_runtimes` | Space-separated runtimes | `string` | No (default: `nodejs22.x`) |
+| Name | Description | Type | Required | Default |
+|---|---|---|---|---|
+| `layer_name` | Base name of the layer | `string` | **Yes** | - |
+| `environment` | `develop` or `production` | `string` | **Yes** | - |
+| `update_functions` | Auto-update dependent functions | `boolean` | No | `true` |
+| `compatible_runtimes` | Space-separated runtimes | `string` | No | `nodejs22.x` |
+
+---
+[⬅️ Back to README](../README.md)
 
 ## ⚙️ Features
 - **Auto-Update**: After publishing a new layer version, the workflow scans all Lambda functions in the account and updates those using this layer to the latest version.
