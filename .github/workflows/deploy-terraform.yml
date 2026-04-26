@@ -22,6 +22,10 @@ on:
     secrets:
       INFRACOST_API_KEY:
         required: false
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
 
 env:
   TERRAFORM_VERSION: ${{ vars.TF_VERSION || '1.10.0' }}
@@ -38,6 +42,14 @@ jobs:
       INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
 
     steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: secrets.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
       - name: Detect Project Context
         id: context
         run: |
@@ -73,6 +85,11 @@ jobs:
         with:
           role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, steps.env.outputs.env_suffix)] }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configure Git for Private Modules
+        run: |
+          TOKEN="${{ steps.app-token.outputs.token || secrets.GH_PAT || github.token }}"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3

@@ -35,6 +35,12 @@ on:
         default: true
         description: 'Actualizar todas las lambdas que usan este layer'
 
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -44,7 +50,29 @@ jobs:
       contents: read
 
     steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: secrets.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
+      - name: Detect Project Context
+        id: context
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          PROJECT="${{ vars.PROJECT_NAME }}"
+          if [ -z "$PROJECT" ]; then
+            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          fi
+          echo "project=$PROJECT" >> $GITHUB_OUTPUT
+          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
+          echo "🚀 Project detected: $PROJECT"
+
       - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -73,7 +101,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', upper(vars.PROJECT_NAME), inputs.environment == 'production' ? 'PDN' : 'DEV')] }}
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' ? 'PDN' : 'DEV')] }}
           aws-region: ${{ inputs.aws_region }}
 
       - name: Publish layer version

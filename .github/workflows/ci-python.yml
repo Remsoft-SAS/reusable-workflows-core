@@ -26,6 +26,12 @@ on:
         default: ''
         description: 'PYTHONPATH adicional ej: lambdas/whatsapp_agent/src:.'
 
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+
 jobs:
   ci:
     runs-on: ubuntu-latest
@@ -33,7 +39,17 @@ jobs:
       contents: read
 
     steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: secrets.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
       - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v4

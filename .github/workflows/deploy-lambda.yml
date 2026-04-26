@@ -79,6 +79,12 @@ on:
         default: 'dist'
         description: 'Directory where the artifact will be downloaded'
 
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -88,6 +94,14 @@ jobs:
       contents: read
 
     steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: secrets.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
       - name: Detect Project Context
         id: context
         run: |
@@ -97,11 +111,18 @@ jobs:
             PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
           fi
           echo "project=$PROJECT" >> $GITHUB_OUTPUT
+          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
           echo "🚀 Project detected: $PROJECT"
 
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Configure Git for Private Access
+        run: |
+          TOKEN="${{ steps.app-token.outputs.token || github.token }}"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
 
       - name: Download artifact
         if: inputs.download_artifact == true
@@ -131,7 +152,7 @@ jobs:
         if: inputs.check_changes == false || steps.check.outputs.should_deploy == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', upper(steps.context.outputs.project), inputs.environment == 'production' ? 'PDN' : 'DEV')] }}
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' ? 'PDN' : 'DEV')] }}
           aws-region: ${{ inputs.aws_region }}
 
       # ── NODE.JS ──────────────────────────────────────────

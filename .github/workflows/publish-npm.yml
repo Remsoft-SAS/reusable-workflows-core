@@ -17,6 +17,16 @@ on:
         default: false
         description: 'Correr migraciones y seeders despues de publicar'
 
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+      NPM_TOKEN:
+        required: true
+      DATABASE_URL:
+        required: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -28,9 +38,18 @@ jobs:
       version: ${{ steps.version.outputs.version }}
 
     steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: secrets.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
