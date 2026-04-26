@@ -84,7 +84,7 @@ jobs:
                 Project     = "${{ vars.PROJECT_NAME || 'common' }}"
                 Environment = "${ENV_SHORT}"
                 ManagedBy   = "terraform"
-                Owner       = "rempsoft"
+                Owner       = "${{ vars.ORGANIZATION_NAME || 'rempsoft' }}"
                 Stack       = "${STACK}"
               }
             }
