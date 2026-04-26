@@ -6,11 +6,11 @@ on:
       runtime:
         required: true
         type: string
-        description: 'nodejs o python'
+        description: 'Execution runtime: nodejs or python'
       environment:
         required: true
         type: string
-        description: 'develop o production'
+        description: 'Target environment: develop or production'
       node_version:
         required: false
         type: string
@@ -27,52 +27,57 @@ on:
         required: false
         type: boolean
         default: false
-        description: 'Subir zip a S3 antes de deployar'
+        description: 'Upload ZIP to S3 before deploying (recommended for large packages)'
       s3_bucket:
         required: false
         type: string
         default: ''
-        description: 'Bucket S3 de despliegue. Si no se provee, se usa {PROJECT_NAME}-lambda-deployments'
+        description: 'S3 deployment bucket. Defaults to {PROJECT_NAME}-lambda-deployments'
+      use_layer:
+        required: false
+        type: boolean
+        default: false
+        description: 'Automatically extract node_modules into a Lambda Layer'
       publish_version:
         required: false
         type: boolean
         default: false
-        description: 'Publicar version de Lambda despues de deploy'
+        description: 'Publish a new Lambda version after deployment'
       use_docker_build:
         required: false
         type: boolean
         default: false
-        description: 'Usar Docker para build (Python con dependencias nativas)'
+        description: 'Use Docker for building (useful for Python native dependencies)'
       function_name:
         required: false
         type: string
         default: ''
-        description: 'Nombre exacto de la funcion Lambda (para repos con una sola lambda)'
+        description: 'Exact Lambda function name (for single-function repos)'
       check_changes:
         required: false
         type: boolean
         default: false
-        description: 'Saltar deploy si no hay cambios relevantes'
+        description: 'Skip deployment if no relevant changes detected'
       change_paths:
         required: false
         type: string
         default: 'src/,package.json,package-lock.json'
-        description: 'Paths a monitorear para detectar cambios'
+        description: 'Paths to monitor for change detection'
       download_artifact:
         required: false
         type: boolean
         default: false
-        description: 'Descargar artifact del CI en vez de hacer build'
+        description: 'Download CI artifact instead of building'
       artifact_name:
         required: false
         type: string
         default: 'build-artifact'
-        description: 'Nombre del artifact a descargar (debe coincidir con el upload del CI)'
+        description: 'Artifact name to download'
       artifact_path:
         required: false
         type: string
         default: 'dist'
-        description: 'Directorio donde se descarga el artifact'
+        description: 'Directory where the artifact will be downloaded'
 
 jobs:
   deploy:
@@ -142,6 +147,29 @@ jobs:
         run: |
           npm ci
           npm run build 2>/dev/null || true
+          
+          if [[ "${{ inputs.use_layer }}" == "true" ]]; then
+            echo "📦 Extracting dependencies to Layer..."
+            mkdir -p nodejs
+            cp -r node_modules nodejs/
+            # If manual variable exists, use it. Otherwise, extract prefix before '_'
+            zip -r layer.zip nodejs/
+            
+            LAYER_NAME="${{ steps.context.outputs.project }}-dependencies-layer"
+            echo "🚀 Publishing layer: ${LAYER_NAME}..."
+            LAYER_VERSION_ARN=$(aws lambda publish-layer-version \
+              --layer-name "${LAYER_NAME}" \
+              --description "Dependencies for ${{ steps.context.outputs.project }}" \
+              --compatible-runtimes nodejs22.x nodejs20.x \
+              --zip-file fileb://layer.zip \
+              --query 'LayerVersionArn' \
+              --output text)
+            echo "layer_arn=${LAYER_VERSION_ARN}" >> $GITHUB_ENV
+            
+            # Clean node_modules before zipping the app
+            rm -rf nodejs/
+          fi
+          
           npm run bundle 2>/dev/null || true
           npm run build:lambda 2>/dev/null || true
           npm run build:all 2>/dev/null || true
@@ -204,11 +232,11 @@ jobs:
               aws lambda update-function-code \
                 --function-name "${FUNCTION_NAME}" \
                 --s3-bucket ${{ inputs.s3_bucket }} \
-                --s3-key ${S3_KEY} || echo "⚠️ ${FUNCTION_NAME} no existe, saltando"
+                --s3-key ${S3_KEY} || echo "⚠️ ${FUNCTION_NAME} does not exist, skipping"
             else
               aws lambda update-function-code \
                 --function-name "${FUNCTION_NAME}" \
-                --zip-file fileb://${ZIP_FILE} || echo "⚠️ ${FUNCTION_NAME} no existe, saltando"
+                --zip-file fileb://${ZIP_FILE} || echo "⚠️ ${FUNCTION_NAME} does not exist, skipping"
             fi
 
             aws lambda wait function-updated --function-name "${FUNCTION_NAME}" 2>/dev/null || true
@@ -221,7 +249,7 @@ jobs:
             echo "✅ ${FUNCTION_NAME} desplegada"
           done
 
-      # ── DEPLOY UNA SOLA LAMBDA (Node.js o con function_name) ─
+      # ── DEPLOY SINGLE LAMBDA (Node.js or via function_name) ─
       - name: Deploy single lambda
         if: inputs.function_name != ''
         run: |
@@ -229,14 +257,14 @@ jobs:
           ENV="${{ inputs.environment }}"
           ZIP_FILE="lambda.zip"
 
-          # Buscar el zip generado
+          # Search for generated zip
           if [ ! -f "$ZIP_FILE" ]; then
             ZIP_FILE=$(find dist/ -name "*.zip" | head -1)
           fi
 
           if [[ "${{ inputs.use_s3 }}" == "true" ]]; then
             BUCKET="${{ inputs.s3_bucket || format('{0}-lambda-deployments', steps.context.outputs.project) }}"
-            # Crear bucket si no existe
+            # Create bucket if not exists
             if ! aws s3 ls "s3://${BUCKET}" 2>/dev/null; then
               aws s3 mb "s3://${BUCKET}" --region ${{ inputs.aws_region }}
               aws s3api put-bucket-versioning \
@@ -257,11 +285,14 @@ jobs:
 
           aws lambda wait function-updated --function-name "${FUNCTION_NAME}"
 
-          # Merge env vars
-          CURRENT_VARS=$(aws lambda get-function-configuration \
-            --function-name "${FUNCTION_NAME}" \
-            --query 'Environment.Variables' \
-            --output json 2>/dev/null || echo '{}')
+          # Attach Layer if created
+          if [[ "${{ env.layer_arn }}" != "" ]]; then
+            echo "🔗 Attaching layer: ${{ env.layer_arn }}..."
+            aws lambda update-function-configuration \
+              --function-name "${FUNCTION_NAME}" \
+              --layers "${{ env.layer_arn }}"
+            aws lambda wait function-updated --function-name "${FUNCTION_NAME}"
+          fi
 
           if [[ "${{ inputs.publish_version }}" == "true" ]]; then
             aws lambda publish-version \
@@ -270,7 +301,7 @@ jobs:
             echo "📌 Version published"
           fi
 
-          echo "✅ ${FUNCTION_NAME} desplegada"
+          echo "✅ ${FUNCTION_NAME} deployed"
 
       - name: Deployment summary
         if: always()

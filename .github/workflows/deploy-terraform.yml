@@ -26,7 +26,7 @@ jobs:
         id: context
         run: |
           REPO_NAME="${{ github.event.repository.name }}"
-          # Si existe la variable manual, la usamos. Si no, extraemos lo que está antes del '_'
+          # If manual variable exists, use it. Otherwise, extract prefix before '_'
           PROJECT="${{ vars.PROJECT_NAME }}"
           if [ -z "$PROJECT" ]; then
             PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)

@@ -6,12 +6,12 @@ on:
       environment:
         required: true
         type: string
-        description: 'develop o production'
+        description: 'Target environment: develop or production'
       package_manager:
         required: false
         type: string
         default: 'pnpm'
-        description: 'npm o pnpm'
+        description: 'npm or pnpm'
       node_version:
         required: false
         type: string
@@ -23,12 +23,12 @@ on:
       build_command:
         required: true
         type: string
-        description: 'Comando de build ej: pnpm build:dev'
+        description: 'Custom build command for the frontend'
       dist_folder:
         required: false
         type: string
         default: 'dist'
-        description: 'Carpeta de salida del build (dist o out)'
+        description: 'Directory containing the build output'
       aws_region:
         required: false
         type: string
