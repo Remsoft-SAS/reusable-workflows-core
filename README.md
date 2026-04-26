@@ -11,12 +11,18 @@ Set these once in `Organization Settings > Secrets and variables > Actions`:
 - `TF_VERSION`: (e.g., `1.10.0`) - Used by `deploy-terraform.yml`.
 - `AWS_REGION`: (e.g., `us-east-1`) - Used by all AWS workflows.
 
-### 2. Project Variables (Repository Level)
-Set these in each repository to identify the project:
-- `PROJECT_NAME`: (e.g., `rempays`) - **CRITICAL**. Used to prefix S3 buckets, IAM roles, and resource tags.
+### 2. Project Secrets (Organization Level)
+To support multiple projects, secrets follow a naming convention: `${PROJECT_NAME}_ROLE_ARN_${ENV}`.
+Create these secrets in `Organization Settings > Secrets and variables > Actions > Secrets`:
 
-> [!TIP]
-> **Automatic Filtering**: In Organization Settings, you can set a variable (like `AWS_ROLE_ARN_PDN`) and configure "Repository access" to a "Selected repositories" list or use a naming pattern (e.g., `rempays-*`).
+| Secret Name (Example) | Value | Description |
+|---|---|---|
+| `REMPAYS_ROLE_ARN_DEV` | `arn:aws:iam::...` | Role for Rempays Develop |
+| `REMPAYS_ROLE_ARN_PDN` | `arn:aws:iam::...` | Role for Rempays Production |
+| `CLIENTB_ROLE_ARN_DEV` | `arn:aws:iam::...` | Role for Client-B Develop |
+
+> [!IMPORTANT]
+> **Isolation**: The workflows automatically pick the right secret based on the `PROJECT_NAME` variable of the calling repository. Ensure the `PROJECT_NAME` is set in each repository's variables.
 
 ---
 
