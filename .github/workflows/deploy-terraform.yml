@@ -32,15 +32,10 @@ jobs:
             PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
           fi
           
-          # Calcular Bucket de estado
-          BUCKET="${{ vars.STATE_BUCKET }}"
-          if [ -z "$BUCKET" ]; then
-            BUCKET="${PROJECT}-terraform-state"
-          fi
-
           echo "project=$PROJECT" >> $GITHUB_OUTPUT
-          echo "bucket=$BUCKET" >> $GITHUB_OUTPUT
-          echo "🚀 Project: $PROJECT | Bucket: $BUCKET"
+          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
+          echo "bucket=${PROJECT}-terraform-state" >> $GITHUB_OUTPUT
+          echo "🚀 Project: $PROJECT | Bucket: ${PROJECT}-terraform-state"
 
       - uses: actions/checkout@v4
 
@@ -49,16 +44,16 @@ jobs:
         run: |
           if [[ "${{ github.ref_name }}" == "main" ]] || [[ "${{ github.base_ref }}" == "main" ]]; then
             echo "environment=production" >> $GITHUB_OUTPUT
-            echo "environment_short=prod" >> $GITHUB_OUTPUT
+            echo "env_suffix=PDN" >> $GITHUB_OUTPUT
           else
             echo "environment=develop" >> $GITHUB_OUTPUT
-            echo "environment_short=dev" >> $GITHUB_OUTPUT
+            echo "env_suffix=DEV" >> $GITHUB_OUTPUT
           fi
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', upper(steps.context.outputs.project), steps.env.outputs.environment == 'production' ? 'PDN' : 'DEV')] }}
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, steps.env.outputs.env_suffix)] }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Setup Terraform
