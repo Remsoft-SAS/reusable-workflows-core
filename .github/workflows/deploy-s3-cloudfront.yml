@@ -74,17 +74,6 @@ jobs:
 
       - name: Build application
         run: ${{ inputs.build_command }}
-        env:
-          NEXT_PUBLIC_APP_URL: ${{ vars.APP_URL }}
-          VITE_AWS_REGION: ${{ inputs.aws_region }}
-          VITE_USER_POOL_ID: ${{ vars.VITE_USER_POOL_ID }}
-          VITE_USER_POOL_CLIENT_ID: ${{ vars.VITE_USER_POOL_CLIENT_ID }}
-          VITE_ENVIRONMENT: ${{ inputs.environment }}
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_FACEBOOK_APP_ID: ${{ vars.VITE_FACEBOOK_APP_ID }}
-          VITE_FACEBOOK_CONFIG_ID: ${{ vars.VITE_FACEBOOK_CONFIG_ID }}
-          VITE_CDN_URL: ${{ vars.VITE_CDN_URL }}
-          VITE_WSS_URL: ${{ vars.VITE_WSS_URL }}
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
