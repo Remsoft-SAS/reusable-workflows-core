@@ -17,7 +17,12 @@ on:
         required: false
         type: string
         default: '.'
-        description: 'Path to the terraform stack'
+        description: 'Path to the terraform stack (e.g. stacks/vpc)'
+      use_s3_backend:
+        required: false
+        type: boolean
+        default: true
+        description: 'Inject S3 backend configuration'
 
     secrets:
       INFRACOST_API_KEY:
@@ -100,6 +105,7 @@ jobs:
           terraform_wrapper: false
 
       - name: Inject provider and backend
+        if: inputs.use_s3_backend == true
         run: |
           # Determinar nombre del stack basado en el path
           if [ "${{ inputs.stack_path }}" == "." ]; then
@@ -142,12 +148,38 @@ jobs:
                 Project     = "${{ steps.context.outputs.project }}"
                 Environment = "${ENV_SHORT}"
                 ManagedBy   = "${{ steps.context.outputs.org }}"
-                Stack       = "\${STACK_NAME}"
+                Stack       = "${STACK_NAME}"
               }
             }
           }
           EOF
-          echo "✅ Provider injected in: ${{ inputs.stack_path }} (Stack: \${STACK_NAME})"
+          echo "✅ Provider injected in: ${{ inputs.stack_path }} (Stack: ${STACK_NAME})"
+
+      - name: Inject provider only (Bootstrap)
+        if: inputs.use_s3_backend == false
+        run: |
+          cat > "${{ inputs.stack_path }}/_provider.tf" << EOF
+          terraform {
+            required_version = ">= ${TERRAFORM_VERSION}"
+            required_providers {
+              aws = {
+                source  = "hashicorp/aws"
+                version = ">= 5.0"
+              }
+            }
+          }
+          provider "aws" {
+            region = "${{ env.AWS_REGION }}"
+            default_tags {
+              tags = {
+                Project   = "${{ steps.context.outputs.project }}"
+                Environment = "${{ steps.env.outputs.environment }}"
+                ManagedBy  = "remsoft"
+                Repository = "${{ github.repository }}"
+              }
+            }
+          }
+          EOF
 
       - name: Terraform Init
         working-directory: ${{ inputs.stack_path }}
