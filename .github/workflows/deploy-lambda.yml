@@ -167,7 +167,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          cache: 'npm'
 
       - name: Install & Build (Node.js)
         if: inputs.runtime == 'nodejs' && inputs.download_artifact == false
