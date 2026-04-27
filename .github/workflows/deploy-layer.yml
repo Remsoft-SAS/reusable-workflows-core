@@ -73,6 +73,9 @@ jobs:
           echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
           echo "🚀 Project detected: $PROJECT"
 
+          # 🚀 Smart Discovery: Inyectar secretos dinámicamente
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
+
       - uses: actions/checkout@v4
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}

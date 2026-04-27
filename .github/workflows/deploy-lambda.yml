@@ -117,6 +117,9 @@ jobs:
           echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
           echo "🚀 Project detected: $PROJECT"
 
+          # 🚀 Smart Discovery: Inyectar secretos dinámicamente
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
@@ -214,6 +217,42 @@ jobs:
         run: uv sync --extra dev
 
       # ── DEPLOY MULTIPLES LAMBDAS (carpeta lambdas/) ──────
+      - name: Deploy multiple lambdas (Node.js)
+        if: inputs.runtime == 'nodejs' && inputs.function_name == ''
+        run: |
+          ENV="${{ inputs.environment }}"
+          PROJECT="${{ steps.context.outputs.project }}"
+          export PATH="/usr/local/bin:$PATH"
+          
+          for lambda_dir in lambdas/*/; do
+            LAMBDA_NAME=$(basename $lambda_dir)
+            FUNCTION_NAME="${PROJECT}-${LAMBDA_NAME//_/-}-${ENV}"
+            echo "🚀 Processing \${FUNCTION_NAME} in \${lambda_dir}..."
+
+            cd \${lambda_dir}
+            if [ -f "package.json" ]; then
+              pnpm install --no-frozen-lockfile
+              pnpm run build 2>/dev/null || true
+              # Si no hay script de bundle, zipeamos todo excepto node_modules/src
+              if ! pnpm run bundle 2>/dev/null && ! pnpm run build:lambda 2>/dev/null; then
+                 zip -r ../../dist/\${LAMBDA_NAME}.zip . -x "node_modules/*" "src/*" "dist/*"
+              fi
+            else
+              zip -r ../../dist/\${LAMBDA_NAME}.zip .
+            fi
+            cd ../..
+
+            ZIP_FILE="dist/\${LAMBDA_NAME}.zip"
+            if [ -f "\$ZIP_FILE" ]; then
+              aws lambda update-function-code \
+                --function-name "\${FUNCTION_NAME}" \
+                --zip-file fileb://\${ZIP_FILE} || echo "⚠️ \${FUNCTION_NAME} does not exist, skipping"
+              
+              aws lambda wait function-updated --function-name "\${FUNCTION_NAME}" 2>/dev/null || true
+              echo "✅ \${FUNCTION_NAME} desplegada"
+            fi
+          done
+
       - name: Deploy multiple lambdas (Python)
         if: inputs.runtime == 'python' && inputs.function_name == ''
         run: |

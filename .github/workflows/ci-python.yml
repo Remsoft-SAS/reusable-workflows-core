@@ -54,6 +54,11 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
 
+      # 🚀 Smart Discovery: Inyectar secretos dinámicamente
+      - name: Inject Secrets
+        run: |
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
+
       - name: Setup uv
         uses: astral-sh/setup-uv@v4
         with:

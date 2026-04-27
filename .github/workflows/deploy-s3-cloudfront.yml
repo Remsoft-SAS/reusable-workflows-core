@@ -30,6 +30,7 @@ jobs:
   deploy:
     name: "Discover & Deploy"
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -37,6 +38,11 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      # 🚀 Smart Discovery: Inyectar secretos dinámicamente
+      - name: Inject Secrets
+        run: |
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
 
       # 🟢 PASO CLAVE: Descargar el build generado en el job anterior
       - name: Download Build Artifact
