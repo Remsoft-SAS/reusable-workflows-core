@@ -126,7 +126,7 @@ jobs:
           echo "TF_VAR_org=${{ steps.context.outputs.org }}" >> $GITHUB_ENV
 
           # 🚀 Smart Discovery: Inyectar automáticamente cualquier secreto que empiece con TF_VAR_
-          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | startswith("TF_VAR_")) | "\(.key)=\(.value)"' >> $GITHUB_ENV
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | startswith("TF_VAR_")) | "TF_VAR_\(.key | sub("TF_VAR_"; "") | ascii_downcase)=\(.value)"' >> $GITHUB_ENV
 
       - name: Inject provider and backend
         if: inputs.use_s3_backend == true

@@ -118,7 +118,7 @@ jobs:
           echo "🚀 Project detected: $PROJECT"
 
           # 🚀 Smart Discovery: Inyectar secretos dinámicamente
-          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | startswith("TF_VAR_")) | "TF_VAR_\(.key | sub(\"TF_VAR_\"; \"\") | ascii_downcase)=\(.value)"; select(.key | startswith(\"APP_VAR_\")) | \"\(.key)=\(.value)\"' >> $GITHUB_ENV
 
       - uses: actions/checkout@v4
         with:
