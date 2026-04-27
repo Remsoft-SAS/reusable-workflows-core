@@ -40,6 +40,7 @@ jobs:
   terraform:
     name: "Terraform Execution"
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -123,6 +124,9 @@ jobs:
           echo "TF_VAR_aws_region=${{ env.AWS_REGION }}" >> $GITHUB_ENV
           echo "TF_VAR_project=${{ steps.context.outputs.project }}" >> $GITHUB_ENV
           echo "TF_VAR_org=${{ steps.context.outputs.org }}" >> $GITHUB_ENV
+
+          # 🚀 Smart Discovery: Inyectar automáticamente cualquier secreto que empiece con TF_VAR_
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | startswith("TF_VAR_")) | "\(.key)=\(.value)"' >> $GITHUB_ENV
 
       - name: Inject provider and backend
         if: inputs.use_s3_backend == true
