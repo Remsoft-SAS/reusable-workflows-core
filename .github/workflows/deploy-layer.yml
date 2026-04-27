@@ -86,7 +86,12 @@ jobs:
           node-version: ${{ inputs.node_version }}
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f "package.json" ] && [ -f "package-lock.json" ]; then
+            npm ci
+          else
+            echo "⏭️ No root package.json/lockfile found."
+          fi
 
       - name: Build layer
         run: |

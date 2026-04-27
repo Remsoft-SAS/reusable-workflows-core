@@ -171,8 +171,12 @@ jobs:
       - name: Install & Build (Node.js)
         if: inputs.runtime == 'nodejs' && inputs.download_artifact == false
         run: |
-          npm ci
-          npm run build 2>/dev/null || true
+          if [ -f "package.json" ] && [ -f "package-lock.json" ]; then
+            npm ci
+            npm run build 2>/dev/null || true
+          else
+            echo "⏭️ No root package.json or lockfile found, skipping root install."
+          fi
           
           if [[ "${{ inputs.use_layer }}" == "true" ]]; then
             echo "📦 Extracting dependencies to Layer..."
