@@ -1,154 +1,91 @@
-name: Deploy S3 + CloudFront (Reusable)
+name: "🚀 Frontend: Smart Deploy (Reusable)"
 
 on:
   workflow_call:
     inputs:
+      project:
+        required: true
+        type: string
+        description: 'Project name (e.g. rempays)'
       environment:
         required: true
         type: string
-        description: 'Target environment: develop or production'
-      package_manager:
-        required: false
-        type: string
-        default: 'pnpm'
-        description: 'npm or pnpm'
-      node_version:
-        required: false
-        type: string
-        default: '22'
-      pnpm_version:
-        required: false
-        type: string
-        default: '9'
-      build_command:
+        description: 'Environment (develop or production)'
+      component:
         required: true
         type: string
-        description: 'Custom build command for the frontend'
-      dist_folder:
+        description: 'Component name (e.g. LandingPage or Dashboard)'
+      build_path:
         required: false
         type: string
         default: 'dist'
-        description: 'Directory containing the build output'
-      aws_region:
-        required: false
-        type: string
-        default: 'us-east-1'
-      invalidate_cache:
-        required: false
-        type: boolean
-        default: true
-        description: 'Invalidar cache de CloudFront despues del deploy'
-
-    secrets:
-      BOT_APP_ID:
-        required: false
-      BOT_PRIVATE_KEY:
-        required: false
+        description: 'Path to the build folder'
 
 jobs:
   deploy:
+    name: "Discover & Deploy"
     runs-on: ubuntu-latest
-    environment:
-      name: ${{ inputs.environment }}
-      url: ${{ vars.APP_URL }}
     permissions:
       id-token: write
       contents: read
-    env:
-      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
 
     steps:
-      - name: Generate GitHub App Token
-        id: app-token
-        if: env.BOT_APP_ID != ''
-        uses: actions/create-github-app-token@v1
-        with:
-          app-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-
-      - name: Detect Project Context
-        id: context
-        run: |
-          REPO_NAME="${{ github.event.repository.name }}"
-          PROJECT="${{ vars.PROJECT_NAME }}"
-          if [ -z "$PROJECT" ]; then
-            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
-          fi
-          echo "project=$PROJECT" >> $GITHUB_OUTPUT
-          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
-          echo "🚀 Project detected: $PROJECT"
-
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
-
-      - name: Configure Git for Private Access
-        run: |
-          TOKEN="${{ steps.app-token.outputs.token || github.token }}"
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
-
-      - name: Setup pnpm
-        if: inputs.package_manager == 'pnpm'
-        uses: pnpm/action-setup@v3
-        with:
-          version: ${{ inputs.pnpm_version }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ inputs.node_version }}
-          cache: ${{ inputs.package_manager }}
-
-      - name: Install dependencies (pnpm)
-        if: inputs.package_manager == 'pnpm'
-        run: pnpm install --no-frozen-lockfile
-
-      - name: Install dependencies (npm)
-        if: inputs.package_manager == 'npm'
-        run: npm ci
-
-      - name: Build application
-        run: ${{ inputs.build_command }}
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' ? 'PDN' : 'DEV')] }}
-          aws-region: ${{ inputs.aws_region }}
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', github.event.inputs.project || inputs.project, inputs.environment == 'production' && 'PDN' || 'DEV')] }}
+          aws-region: "us-east-1"
 
-      - name: Sync static assets to S3 (long cache)
+      - name: 🕵️ Discover AWS Resources
+        id: discovery
         run: |
-          aws s3 sync ${{ inputs.dist_folder }}/ s3://${{ vars.S3_BUCKET }} \
-            --delete \
-            --cache-control "public, max-age=31536000, immutable" \
-            --exclude "*.html" \
-            --exclude "*.json" \
-            --exclude "robots.txt" \
-            --exclude "manifest.json"
+          PROJECT="${{ inputs.project }}"
+          ENV="${{ inputs.environment }}"
+          COMPONENT="${{ inputs.component }}"
 
-      - name: Sync HTML and JSON (no cache)
+          echo "🚀 Searching resources for: Project=$PROJECT, Env=$ENV, Component=$COMPONENT"
+
+          # 1. Discover S3 Bucket by Tags
+          BUCKET_ARN=$(aws resourcegroupstaggingapi get-resources \
+            --tag-filters Key=Project,Values=$PROJECT Key=Environment,Values=$ENV Key=Component,Values=$COMPONENT \
+            --resource-type-filters s3:bucket \
+            --query 'ResourceTagMappingList[0].ResourceARN' \
+            --output text)
+
+          if [ "$BUCKET_ARN" == "None" ] || [ -z "$BUCKET_ARN" ]; then
+            echo "❌ Error: Could not find S3 Bucket with tags: Project=$PROJECT, Env=$ENV, Component=$COMPONENT"
+            exit 1
+          fi
+          
+          BUCKET_NAME=$(echo $BUCKET_ARN | cut -d: -f6)
+          echo "bucket_name=$BUCKET_NAME" >> $GITHUB_OUTPUT
+          echo "✅ Found Bucket: $BUCKET_NAME"
+
+          # 2. Discover CloudFront Distribution by Tags
+          DISTRIBUTION_ID=$(aws resourcegroupstaggingapi get-resources \
+            --tag-filters Key=Project,Values=$PROJECT Key=Environment,Values=$ENV Key=Component,Values=$COMPONENT \
+            --resource-type-filters cloudfront:distribution \
+            --query 'ResourceTagMappingList[0].ResourceARN' \
+            --output text | cut -d/ -f2)
+
+          if [ "$DISTRIBUTION_ID" == "None" ] || [ -z "$DISTRIBUTION_ID" ]; then
+            echo "⚠️ Warning: Could not find CloudFront Distribution with tags. Skipping invalidation."
+            echo "distribution_id=" >> $GITHUB_OUTPUT
+          else
+            echo "distribution_id=$DISTRIBUTION_ID" >> $GITHUB_OUTPUT
+            echo "✅ Found CloudFront: $DISTRIBUTION_ID"
+          fi
+
+      - name: 📦 Sync to S3
         run: |
-          aws s3 sync ${{ inputs.dist_folder }}/ s3://${{ vars.S3_BUCKET }} \
-            --cache-control "public, max-age=0, must-revalidate" \
-            --exclude "*" \
-            --include "*.html" \
-            --include "*.json" \
-            --include "robots.txt" \
-            --include "manifest.json"
+          aws s3 sync ${{ inputs.build_path }} s3://${{ steps.discovery.outputs.bucket_name }} --delete
 
-      - name: Invalidate CloudFront cache
-        if: inputs.invalidate_cache == true
+      - name: 🧹 Invalidate CloudFront Cache
+        if: steps.discovery.outputs.distribution_id != ''
         run: |
           aws cloudfront create-invalidation \
-            --distribution-id ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }} \
+            --distribution-id ${{ steps.discovery.outputs.distribution_id }} \
             --paths "/*"
-
-      - name: Deployment summary
-        run: |
-          echo "## 🌐 S3 + CloudFront Deploy Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "**S3 Bucket:** ${{ vars.S3_BUCKET }}" >> $GITHUB_STEP_SUMMARY
-          echo "**CloudFront:** ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" >> $GITHUB_STEP_SUMMARY
-          echo "**URL:** ${{ vars.APP_URL }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
