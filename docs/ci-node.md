@@ -28,3 +28,8 @@ jobs:
       package_manager: pnpm
       run_tests: true
 ```
+
+## 🔐 Testing with Secrets (APP_VAR_)
+Any secret in your repository that starts with **`APP_VAR_`** will be automatically available as an environment variable during the `npm test` or `pnpm test` phase. 
+
+This allows you to run integration tests that require real API keys or database connection strings securely.

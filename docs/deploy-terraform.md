@@ -23,6 +23,14 @@ The workflow automatically picks the role based on the project detection:
 - `${PROJECT}_ROLE_ARN_DEV`
 - `${PROJECT}_ROLE_ARN_PDN`
 
+## 💎 Dynamic Secrets (TF_VAR_)
+You don't need to manually map your secrets in the workflow. Any secret in your repository or environment that starts with **`TF_VAR_`** will be automatically exported as a Terraform variable.
+
+**Example:**
+1. Create a secret named `TF_VAR_db_password` in your GitHub Environment.
+2. The workflow will automatically pick it up and pass it to Terraform.
+3. No changes needed in your `.yml` file!
+
 ## ⚙️ Global Variables (Vars)
 
 - `PROJECT_NAME`: Automatically detected from repo name (e.g., `rempays_iac-base` -> `rempays`).

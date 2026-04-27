@@ -47,4 +47,7 @@ jobs:
 
 ## 🔐 Required Secrets
 - `${PROJECT}_ROLE_ARN_DEV` / `${PROJECT}_ROLE_ARN_PDN` (Fetched automatically via project detection).
-- `secrets: inherit` must be used.
+## 💎 Dynamic Secrets (APP_VAR_)
+Any secret in your repository or environment that starts with **`APP_VAR_`** or **`TF_VAR_`** will be automatically available as an environment variable during the deployment process.
+
+This is perfect for passing API keys or configuration secrets that your Lambda needs at runtime without manually defining them in the workflow.

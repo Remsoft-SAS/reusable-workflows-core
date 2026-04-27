@@ -23,7 +23,19 @@ Name your repositories using the format: `{project}_{service-name}`.
 If your repository doesn't follow the naming convention, create a repository-level variable:
 - `PROJECT_NAME`: (e.g., `rempays`) - This will override any automatic detection.
 
-### 3. Project Secrets (Organization Level)
+### 3. Smart Secret Discovery (Dynamic Injection)
+Our workflows automatically detect and inject secrets from your repository (or environment) based on their prefixes. You don't need to manually map secrets in your workflow YAML anymore.
+
+| Prefix | Targeted To | Description |
+|---|---|---|
+| **`TF_VAR_`** | **Terraform** | Automatically converted to a Terraform variable (e.g., `TF_VAR_db_password`). |
+| **`APP_VAR_`** | **App / Lambda** | Injected as an environment variable in Build, Test, and Deploy phases. |
+
+**Requirements:**
+- Always call workflows with `secrets: inherit`.
+- For Environment-specific secrets, ensure the `environment` input is provided.
+
+---
 
 ---
 
