@@ -158,7 +158,7 @@ jobs:
         if: inputs.check_changes == false || steps.check.outputs.should_deploy == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' ? 'PDN' : 'DEV')] }}
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' && 'PDN' || 'DEV')] }}
           aws-region: ${{ inputs.aws_region }}
 
       # ── NODE.JS ──────────────────────────────────────────
