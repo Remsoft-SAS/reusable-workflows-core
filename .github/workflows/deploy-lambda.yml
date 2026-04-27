@@ -256,26 +256,26 @@ jobs:
               fi
             fi
 
-            echo "🚀 Processing \${FUNCTION_NAME} in \${lambda_dir}..."
+            echo "🚀 Processing ${FUNCTION_NAME} in ${lambda_dir}..."
 
-            cd \${lambda_dir}
+            cd ${lambda_dir}
             if [ -f "package.json" ]; then
               pnpm install --no-frozen-lockfile
               pnpm run build 2>/dev/null || true
               # Si no hay script de bundle, zipeamos todo excepto node_modules/src
               if ! pnpm run bundle 2>/dev/null && ! pnpm run build:lambda 2>/dev/null; then
-                 zip -r ../../dist/\${LAMBDA_NAME}.zip . -x "node_modules/*" "src/*" "dist/*"
+                 zip -r ../../dist/${LAMBDA_NAME}.zip . -x "node_modules/*" "src/*" "dist/*"
               fi
             else
-              zip -r ../../dist/\${LAMBDA_NAME}.zip .
+              zip -r ../../dist/${LAMBDA_NAME}.zip .
             fi
             cd ../..
 
-            ZIP_FILE="dist/\${LAMBDA_NAME}.zip"
-            if [ -f "\$ZIP_FILE" ]; then
+            ZIP_FILE="dist/${LAMBDA_NAME}.zip"
+            if [ -f "$ZIP_FILE" ]; then
               aws lambda update-function-code \
-                --function-name "\${FUNCTION_NAME}" \
-                --zip-file fileb://\${ZIP_FILE} || echo "⚠️ \${FUNCTION_NAME} does not exist, skipping"
+                --function-name "${FUNCTION_NAME}" \
+                --zip-file fileb://${ZIP_FILE} || echo "⚠️ ${FUNCTION_NAME} does not exist, skipping"
               
               aws lambda wait function-updated --function-name "\${FUNCTION_NAME}" 2>/dev/null || true
               echo "✅ \${FUNCTION_NAME} desplegada"
