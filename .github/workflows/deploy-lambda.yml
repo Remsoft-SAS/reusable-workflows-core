@@ -172,6 +172,12 @@ jobs:
           aws-region: ${{ inputs.aws_region }}
 
       # ── NODE.JS ──────────────────────────────────────────
+      - name: Setup pnpm
+        if: inputs.runtime == 'nodejs'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
       - name: Setup Node.js
         if: inputs.runtime == 'nodejs' && inputs.download_artifact == false
         uses: actions/setup-node@v4
@@ -277,8 +283,8 @@ jobs:
                 --function-name "${FUNCTION_NAME}" \
                 --zip-file fileb://${ZIP_FILE} || echo "⚠️ ${FUNCTION_NAME} does not exist, skipping"
               
-              aws lambda wait function-updated --function-name "\${FUNCTION_NAME}" 2>/dev/null || true
-              echo "✅ \${FUNCTION_NAME} desplegada"
+              aws lambda wait function-updated --function-name "${FUNCTION_NAME}" 2>/dev/null || true
+              echo "✅ ${FUNCTION_NAME} desplegada"
             fi
           done
 
