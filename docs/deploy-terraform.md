@@ -16,6 +16,7 @@ This workflow automates the infrastructure lifecycle using Terraform. It handles
 | `additional_vars` | JSON string of additional variables | `string` | No | `{}` |
 | `tf_action` | Terraform action: `apply` or `destroy` | `string` | No | `apply` |
 | `tf_target` | Resource target (e.g. `module.cognito`) | `string` | No | - |
+| `tf_recreate` | If true, destroys target and waits 60s before apply | `boolean` | No | `false` |
 
 ---
 [⬅️ Back to README](../README.md)
@@ -57,4 +58,4 @@ jobs:
 - **Dynamic Backend**: Automatically configures the S3 backend following the pattern: `${PROJECT}-terraform-states-${ENV}`.
 - **Auto-Tags**: Injects `Project`, `Environment`, `ManagedBy`, and `Stack` tags into the AWS provider.
 - **PR Comments**: Posts the plan output directly into the Pull Request for easy review.
-- **Manual Control & Safety Guard**: Supports manual `destroy` and `-target` actions via `workflow_dispatch`, with a built-in block to prevent accidental destruction of `production` environments.
+- **Manual Control & Safety Guard**: Supports manual `destroy`, `-target` actions, and a **Force Recreate** mode (destroy + wait + apply) via `workflow_dispatch`, with a built-in block to prevent accidental destruction of `production` environments.

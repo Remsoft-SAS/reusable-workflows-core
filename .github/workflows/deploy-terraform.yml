@@ -37,6 +37,11 @@ on:
         type: string
         default: ''
         description: 'Resource target for terraform (e.g. module.cognito)'
+      tf_recreate:
+        required: false
+        type: boolean
+        default: false
+        description: 'If true, will destroy the target and apply again (with a wait)'
 
     secrets:
       INFRACOST_API_KEY:
@@ -231,6 +236,15 @@ jobs:
       - name: Terraform Validate
         working-directory: ${{ inputs.stack_path }}
         run: terraform validate
+
+      - name: 🔄 Force Recreate (Targeted Destroy + Wait)
+        if: inputs.tf_recreate == true && inputs.tf_target != ''
+        working-directory: ${{ inputs.stack_path }}
+        run: |
+          echo "⚠️ Forced Recreation requested for: ${{ inputs.tf_target }}"
+          terraform destroy -auto-approve -target=${{ inputs.tf_target }}
+          echo "🕒 Waiting 60 seconds for AWS propagation..."
+          sleep 60
 
       - name: Terraform Plan
         id: plan
