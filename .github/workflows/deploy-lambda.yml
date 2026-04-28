@@ -281,9 +281,10 @@ jobs:
             if [ -f "$ZIP_FILE" ]; then
               aws lambda update-function-code \
                 --function-name "${FUNCTION_NAME}" \
+                --region ${{ inputs.aws_region }} \
                 --zip-file fileb://${ZIP_FILE} || echo "⚠️ ${FUNCTION_NAME} does not exist, skipping"
               
-              aws lambda wait function-updated --function-name "${FUNCTION_NAME}" 2>/dev/null || true
+              aws lambda wait function-updated --function-name "${FUNCTION_NAME}" --region ${{ inputs.aws_region }} 2>/dev/null || true
               echo "✅ ${FUNCTION_NAME} desplegada"
             fi
           done
