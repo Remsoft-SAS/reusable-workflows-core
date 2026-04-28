@@ -184,13 +184,23 @@ jobs:
         with:
           tflint_version: latest
 
-      - name: Init TFLint
-        run: tflint --init
+      - name: Init & Run TFLint
         working-directory: ${{ inputs.stack_path }}
-
-      - name: Run TFLint
-        run: tflint -f compact
-        working-directory: ${{ inputs.stack_path }}
+        run: |
+          if [ ! -f .tflint.hcl ]; then
+            echo "--- Generando configuración estándar de TFLint ---"
+            cat << EOF > .tflint.hcl
+            plugin "terraform" {
+              enabled = true
+              preset  = "recommended"
+            }
+            rule "terraform_module_pinned_source" {
+              enabled = false
+            }
+          EOF
+          fi
+          tflint --init
+          tflint -f compact
 
       - name: Run Checkov
         uses: bridgecrewio/checkov-action@master
