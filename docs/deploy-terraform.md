@@ -14,6 +14,8 @@ This workflow automates the infrastructure lifecycle using Terraform. It handles
 | `use_s3_backend` | Inject S3 backend configuration automatically | `boolean` | No | `true` |
 | `plan_only` | If true, only runs `terraform plan`. | `boolean` | No | `false` |
 | `additional_vars` | JSON string of additional variables | `string` | No | `{}` |
+| `tf_action` | Terraform action: `apply` or `destroy` | `string` | No | `apply` |
+| `tf_target` | Resource target (e.g. `module.cognito`) | `string` | No | - |
 
 ---
 [⬅️ Back to README](../README.md)
@@ -55,3 +57,4 @@ jobs:
 - **Dynamic Backend**: Automatically configures the S3 backend following the pattern: `${PROJECT}-terraform-states-${ENV}`.
 - **Auto-Tags**: Injects `Project`, `Environment`, `ManagedBy`, and `Stack` tags into the AWS provider.
 - **PR Comments**: Posts the plan output directly into the Pull Request for easy review.
+- **Manual Control & Safety Guard**: Supports manual `destroy` and `-target` actions via `workflow_dispatch`, with a built-in block to prevent accidental destruction of `production` environments.

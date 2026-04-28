@@ -27,6 +27,16 @@ on:
         type: string
         default: '{}'
         description: 'JSON string of additional variables'
+      tf_action:
+        required: false
+        type: string
+        default: 'apply'
+        description: 'Terraform action: apply or destroy'
+      tf_target:
+        required: false
+        type: string
+        default: ''
+        description: 'Resource target for terraform (e.g. module.cognito)'
 
     secrets:
       INFRACOST_API_KEY:
@@ -113,6 +123,18 @@ jobs:
         with:
           terraform_version: "1.10.0"
           terraform_wrapper: false
+
+      - name: 🛡️ Safety Guard
+        run: |
+          ACTION="${{ inputs.tf_action || 'apply' }}"
+          ENV="${{ steps.env.outputs.environment }}"
+          if [[ "$ACTION" == "destroy" && "$ENV" != "develop" ]]; then
+            echo "::error::❌ CRITICAL: Terraform DESTROY is ONLY allowed in 'develop' environment."
+            exit 1
+          fi
+          if [[ "$ACTION" == "destroy" ]]; then
+            echo "::warning::⚠️ ATTENTION: Running DESTROY action on $ENV environment."
+          fi
 
       - name: Prepare Variables
         run: |
@@ -224,7 +246,21 @@ jobs:
             EXTRA_ARGS="-var-file=$VAR_FILE"
           fi
 
-          terraform plan $EXTRA_ARGS -out=tfplan -no-color 2>&1 | tee plan_output.txt
+          # Construir comando con acción y target
+          ACTION="${{ inputs.tf_action || 'apply' }}"
+          TARGET="${{ inputs.tf_target }}"
+          CMD="terraform plan $EXTRA_ARGS -out=tfplan -no-color"
+          
+          if [[ "$ACTION" == "destroy" ]]; then
+            CMD="$CMD -destroy"
+          fi
+          
+          if [[ ! -z "$TARGET" ]]; then
+            CMD="$CMD -target=$TARGET"
+          fi
+
+          echo "🚀 Executing: $CMD"
+          $CMD 2>&1 | tee plan_output.txt
 
       - name: Post Plan Comment
         if: github.event_name == 'pull_request'
