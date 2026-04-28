@@ -165,7 +165,6 @@ jobs:
           echo "Changes detected: $SHOULD_DEPLOY"
 
       - name: Configure AWS credentials
-        if: inputs.check_changes == false || steps.check.outputs.should_deploy == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' && 'PDN' || 'DEV')] }}
