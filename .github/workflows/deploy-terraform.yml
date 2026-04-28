@@ -189,15 +189,7 @@ jobs:
         run: |
           if [ ! -f .tflint.hcl ]; then
             echo "--- Generando configuración estándar de TFLint ---"
-            cat << EOF > .tflint.hcl
-            plugin "terraform" {
-              enabled = true
-              preset  = "recommended"
-            }
-            rule "terraform_module_pinned_source" {
-              enabled = false
-            }
-          EOF
+            printf 'plugin "terraform" {\n  enabled = true\n  preset  = "recommended"\n}\n\nrule "terraform_module_pinned_source" {\n  enabled = false\n}\n' > .tflint.hcl
           fi
           tflint --init
           tflint -f compact
