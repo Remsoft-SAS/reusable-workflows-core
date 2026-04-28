@@ -242,7 +242,16 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: |
           echo "⚠️ Forced Recreation requested for: ${{ inputs.tf_target }}"
-          terraform destroy -auto-approve -target=${{ inputs.tf_target }}
+          
+          # Auto-detección de archivos .tfvars
+          VAR_FILE="${{ steps.env.outputs.environment }}.tfvars"
+          EXTRA_ARGS=""
+          if [ -f "$VAR_FILE" ]; then
+            echo "--- Utilizando archivo de variables: $VAR_FILE ---"
+            EXTRA_ARGS="-var-file=$VAR_FILE"
+          fi
+
+          terraform destroy -auto-approve $EXTRA_ARGS -target=${{ inputs.tf_target }}
           echo "🕒 Waiting 60 seconds for AWS propagation..."
           sleep 60
 
