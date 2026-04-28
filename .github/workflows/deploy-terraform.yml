@@ -171,6 +171,9 @@ jobs:
             }
           }
           EOF
+          
+          # Formatear el archivo generado para evitar errores de fmt posteriores
+          terraform fmt "${{ inputs.stack_path }}/_provider.tf" || true
 
       - name: Terraform Format Check
         working-directory: ${{ inputs.stack_path }}
