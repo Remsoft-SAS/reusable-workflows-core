@@ -9,10 +9,11 @@ This workflow automates the infrastructure lifecycle using Terraform. It handles
 
 | Name | Description | Type | Required | Default |
 |---|---|---|---|---|
-| `stack_name` | Name of the terraform stack (e.g., `vpc`, `dns`) | `string` | **Yes** | - |
 | `environment` | Target environment: `develop` or `production` | `string` | **Yes** | - |
+| `stack_path` | Path to the terraform stack (e.g. `stacks/vpc`) | `string` | No | `.` |
+| `use_s3_backend` | Inject S3 backend configuration automatically | `boolean` | No | `true` |
 | `plan_only` | If true, only runs `terraform plan`. | `boolean` | No | `false` |
-| `terraform_version` | Terraform version to use | `string` | No | `1.10.0` |
+| `additional_vars` | JSON string of additional variables | `string` | No | `{}` |
 
 ---
 [⬅️ Back to README](../README.md)
@@ -49,7 +50,8 @@ jobs:
 ```
 
 ## 💡 Features
+- **Integrated Quality & Security**: Automatically runs `terraform fmt`, `tflint`, and `Checkov` (security scan) before any plan/apply.
 - **Agnostic Architecture**: Use this workflow to call centralized stacks from `IaC-core`.
-- **Dynamic Backend**: Automatically configures the S3 backend following the pattern: `${PROJECT}-terraform-state-${ENV}`.
+- **Dynamic Backend**: Automatically configures the S3 backend following the pattern: `${PROJECT}-terraform-states-${ENV}`.
 - **Auto-Tags**: Injects `Project`, `Environment`, `ManagedBy`, and `Stack` tags into the AWS provider.
 - **PR Comments**: Posts the plan output directly into the Pull Request for easy review.

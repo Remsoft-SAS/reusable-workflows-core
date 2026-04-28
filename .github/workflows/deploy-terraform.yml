@@ -172,9 +172,38 @@ jobs:
           }
           EOF
 
+      - name: Terraform Format Check
+        working-directory: ${{ inputs.stack_path }}
+        run: terraform fmt -check
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+
+      - name: Init TFLint
+        run: tflint --init
+        working-directory: ${{ inputs.stack_path }}
+
+      - name: Run TFLint
+        run: tflint -f compact
+        working-directory: ${{ inputs.stack_path }}
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: ${{ inputs.stack_path }}
+          framework: terraform
+          soft_fail: true
+          output_format: cli
+
       - name: Terraform Init
         working-directory: ${{ inputs.stack_path }}
         run: terraform init
+
+      - name: Terraform Validate
+        working-directory: ${{ inputs.stack_path }}
+        run: terraform validate
 
       - name: Terraform Plan
         id: plan
