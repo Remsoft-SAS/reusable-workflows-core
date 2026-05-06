@@ -10,7 +10,7 @@ on:
       registry_url:
         required: false
         type: string
-        default: "https://npm.pkg.github.com"
+        default: "https://npm.pkg.github.com/"
         description: "URL del registro NPM (GitHub Packages por defecto)"
       node_version:
         required: false
@@ -110,13 +110,13 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          # Extraer el dominio (ej: //npm.pkg.github.com/)
+          # Limpiar URL y asegurar que DOMAIN sea //npm.pkg.github.com
           DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
-
-          # Crear .npmrc local con referencia a variable de entorno
-          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
-
-          # Forzar el registro para el scope de la organización
+          
+          # Crear .npmrc ultra-explícito
+          echo "registry=${{ inputs.registry_url }}" > .npmrc
+          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" >> .npmrc
+          echo "${DOMAIN}/:always-auth=true" >> .npmrc
           echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
@@ -137,6 +137,6 @@ jobs:
         run: ${{ steps.pm.outputs.command }} run build
 
       - name: Publish Package
-        run: ${{ steps.pm.outputs.command }} publish --registry ${{ inputs.registry_url }} --no-git-checks
+        run: ${{ steps.pm.outputs.command }} publish --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
