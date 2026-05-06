@@ -104,7 +104,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          registry-url: ${{ inputs.registry_url }}
           scope: "@remsoft-sas"
           cache: ${{ steps.pm.outputs.manager }}
 
@@ -113,10 +112,11 @@ jobs:
           # Limpiar URL y asegurar que DOMAIN sea //npm.pkg.github.com
           DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
           
-          # Crear .npmrc ultra-explícito
-          echo "registry=${{ inputs.registry_url }}" > .npmrc
-          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" >> .npmrc
+          # NO poner registry global para evitar errores 404 con paquetes públicos
+          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
           echo "${DOMAIN}/:always-auth=true" >> .npmrc
+          
+          # Solo usar GitHub para el scope de la organización
           echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
@@ -137,6 +137,6 @@ jobs:
         run: ${{ steps.pm.outputs.command }} run build
 
       - name: Publish Package
-        run: ${{ steps.pm.outputs.command }} publish --no-git-checks
+        run: ${{ steps.pm.outputs.command }} publish --registry ${{ inputs.registry_url }} --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
