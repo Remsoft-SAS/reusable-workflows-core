@@ -17,6 +17,11 @@ on:
         type: string
         default: "22"
         description: "Versión de Node.js"
+      tag:
+        required: false
+        type: string
+        default: "latest"
+        description: "Tag de NPM (latest, beta, etc.)"
     secrets:
       NPM_TOKEN:
         required: false
@@ -116,14 +121,9 @@ jobs:
         run: |
           echo "Using auth source: ${{ steps.auth.outputs.auth_source }}"
           
-          # Configurar el token para el dominio de GitHub
-          npm config set //npm.pkg.github.com/:_authToken ${{ steps.auth.outputs.token }}
-          
-          # Configurar el registro para el scope de la organización
-          # Usamos la URL base para el scope para maximizar compatibilidad
-          npm config set @remsoft-sas:registry https://npm.pkg.github.com/
-          
-          # Asegurar autenticación siempre
+          # Configurar el token usando comillas para evitar errores de caracteres especiales
+          npm config set //npm.pkg.github.com/:_authToken "${{ steps.auth.outputs.token }}"
+          npm config set @remsoft-sas:registry "https://npm.pkg.github.com/"
           npm config set //npm.pkg.github.com/:always-auth true
 
       - name: Install Dependencies
@@ -141,5 +141,4 @@ jobs:
 
       - name: Publish Package
         run: |
-          # Intentar publicar forzando el registro de la organización
-          ${{ steps.pm.outputs.command }} publish --registry https://npm.pkg.github.com/ --no-git-checks
+          ${{ steps.pm.outputs.command }} publish --registry https://npm.pkg.github.com/ --tag ${{ inputs.tag }} --no-git-checks
