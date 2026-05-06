@@ -124,7 +124,6 @@ jobs:
           # Configurar el token usando comillas para evitar errores de caracteres especiales
           npm config set //npm.pkg.github.com/:_authToken "${{ steps.auth.outputs.token }}"
           npm config set @remsoft-sas:registry "https://npm.pkg.github.com/"
-          npm config set //npm.pkg.github.com/:always-auth true
 
       - name: Install Dependencies
         run: |
