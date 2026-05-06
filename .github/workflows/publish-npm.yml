@@ -76,9 +76,14 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
+          # Prioridad para GitHub Packages: github.token (Nativo) > NPM_TOKEN > Bot
+          # Usamos github.token por defecto para máxima compatibilidad con los permisos del repo
           if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
             SOURCE="MANUAL_TOKEN"
             TOKEN="${{ secrets.NPM_TOKEN }}"
+          elif [[ "${{ inputs.registry_url }}" == *"npm.pkg.github.com"* ]]; then
+            SOURCE="GITHUB_TOKEN_NATIVE"
+            TOKEN="${{ github.token }}"
           elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
             SOURCE="BOT_PACKAGE_TOKEN"
             TOKEN="${{ steps.publish-token.outputs.token }}"
@@ -86,8 +91,11 @@ jobs:
             SOURCE="GITHUB_TOKEN_FALLBACK"
             TOKEN="${{ github.token }}"
           fi
+          
+          echo "auth_source=$SOURCE" >> $GITHUB_OUTPUT
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
           echo "::add-mask::$TOKEN"
+          echo "Using $SOURCE for publication."
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -154,10 +162,7 @@ jobs:
       - name: Semantic Release (Main)
         if: github.ref_name == 'main'
         run: |
-          # Instalar plugins necesarios para GitHub Packages
           npm install -g semantic-release @semantic-release/github @semantic-release/npm @semantic-release/changelog @semantic-release/git
-          
-          # Ejecutar semantic-release con configuración inline para evitar archivos en el repo
           npx semantic-release \
             --branches main \
             --plugins "@semantic-release/commit-analyzer,@semantic-release/release-notes-generator,@semantic-release/changelog,@semantic-release/npm,@semantic-release/github,@semantic-release/git"
