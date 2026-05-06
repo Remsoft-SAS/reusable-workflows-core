@@ -74,13 +74,13 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
-          # Prioridad: Bot de Paquetes (Recomendado) > Token manual > github.token (automático)
-          if [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
-            SOURCE="BOT_PACKAGE_TOKEN"
-            TOKEN="${{ steps.publish-token.outputs.token }}"
-          elif [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
+          # Prioridad MÁXIMA al NPM_TOKEN (manual) para permitir la creación inicial del paquete
+          if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
             SOURCE="MANUAL_TOKEN"
             TOKEN="${{ secrets.NPM_TOKEN }}"
+          elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
+            SOURCE="BOT_PACKAGE_TOKEN"
+            TOKEN="${{ steps.publish-token.outputs.token }}"
           else
             SOURCE="GITHUB_TOKEN_FALLBACK"
             TOKEN="${{ github.token }}"
