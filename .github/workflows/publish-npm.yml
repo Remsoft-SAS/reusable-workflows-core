@@ -83,6 +83,12 @@ jobs:
           registry-url: ${{ inputs.registry_url }}
           cache: ${{ steps.pm.outputs.manager }}
 
+      - name: Configure registry auth
+        run: |
+          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> ~/.npmrc
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
       - name: Detect environment
         id: env
         run: |
