@@ -81,9 +81,14 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          # Extraer el dominio del registry_url para la configuración de .npmrc
+          # Extraer el dominio (ej: //npm.pkg.github.com/)
           DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
-          echo "${DOMAIN}/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
+          
+          # Crear .npmrc local con referencia a variable de entorno
+          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
+          
+          # Forzar el registro para el scope de la organización
+          echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -96,6 +101,8 @@ jobs:
           else
             npm ci
           fi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Build Package
         run: ${{ steps.pm.outputs.command }} run build
