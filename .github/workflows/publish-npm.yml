@@ -59,6 +59,7 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
 
       - name: Generate GitHub App Token (Publish)
         id: publish-token
@@ -68,6 +69,7 @@ jobs:
           app-id: ${{ secrets.BOT_PACKAGE_APP_ID }}
           private-key: ${{ secrets.BOT_PACKAGE_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
 
       - name: Set Auth Token
         id: auth
@@ -88,9 +90,8 @@ jobs:
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
           echo "::add-mask::$TOKEN"
           
-          # Log diagnóstico (seguro)
           PREFIX=$(echo "$TOKEN" | cut -c 1-4)
-          echo "Using $SOURCE (Prefix: ${PREFIX}...)"
+          echo "Using $SOURCE (Prefix: ${PREFIX}...) for repository: ${{ github.event.repository.name }}"
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -127,8 +128,6 @@ jobs:
       - name: Configure Authentication
         run: |
           echo "Applying configuration for source: ${{ steps.auth.outputs.auth_source }}"
-          
-          # Configurar el registro y el token usando comillas
           npm config set //npm.pkg.github.com/:_authToken "${{ steps.auth.outputs.token }}"
           npm config set @remsoft-sas:registry "https://npm.pkg.github.com/"
 
