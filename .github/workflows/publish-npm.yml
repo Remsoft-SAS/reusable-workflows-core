@@ -67,15 +67,17 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
+          # Prioridad: Token manual > Bot de Paquetes > github.token (automático del repo)
           if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
-            TOKEN="${{ secrets.NPM_TOKEN }}"
+            echo "source=manual" >> $GITHUB_OUTPUT
+            echo "token=${{ secrets.NPM_TOKEN }}" >> $GITHUB_OUTPUT
           elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
-            TOKEN="${{ steps.publish-token.outputs.token }}"
+            echo "source=bot" >> $GITHUB_OUTPUT
+            echo "token=${{ steps.publish-token.outputs.token }}" >> $GITHUB_OUTPUT
           else
-            TOKEN="${{ github.token }}" # Fallback al token del workflow si nada más está disponible
+            echo "source=github_token" >> $GITHUB_OUTPUT
+            echo "token=${{ github.token }}" >> $GITHUB_OUTPUT
           fi
-          echo "token=$TOKEN" >> $GITHUB_OUTPUT
-          echo "::add-mask::$TOKEN"
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -110,11 +112,14 @@ jobs:
           scope: "@remsoft-sas"
           cache: ${{ steps.pm.outputs.manager }}
 
-      - name: Clean and Auth
+      - name: Configure Authentication
         run: |
-          # Eliminar cualquier .npmrc que pueda interferir
-          rm -f .npmrc
-          # El archivo .npmrc será generado automáticamente por setup-node en el home del runner
+          # Limpieza y configuración ultra-explícita
+          DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
+          echo "registry=${{ inputs.registry_url }}" > .npmrc
+          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" >> .npmrc
+          echo "${DOMAIN}/:always-auth=true" >> .npmrc
+          echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
