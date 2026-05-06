@@ -6,25 +6,33 @@ on:
       package_name:
         required: true
         type: string
-        description: 'Nombre del paquete (ej: @remsoft-sas/my-package)'
+        description: "Nombre del paquete (ej: @remsoft-sas/my-package)"
       registry_url:
         required: false
         type: string
-        default: 'https://npm.pkg.github.com'
-        description: 'URL del registro NPM (GitHub Packages por defecto)'
+        default: "https://npm.pkg.github.com"
+        description: "URL del registro NPM (GitHub Packages por defecto)"
       node_version:
         required: false
         type: string
-        default: '22'
-        description: 'Versión de Node.js'
+        default: "22"
+        description: "Versión de Node.js"
     secrets:
       NPM_TOKEN:
-        required: true
-        description: 'Token de autenticación para el registro NPM'
+        required: false
+        description: "Token manual (opcional si se usa Bot)"
       BOT_APP_ID:
         required: false
+        description: "ID del Bot de Infraestructura (para checkout)"
       BOT_PRIVATE_KEY:
         required: false
+        description: "Key del Bot de Infraestructura"
+      BOT_PACKAGE_APP_ID:
+        required: false
+        description: "ID del Bot de Paquetes (para publicación)"
+      BOT_PACKAGE_PRIVATE_KEY:
+        required: false
+        description: "Key del Bot de Paquetes"
 
 jobs:
   publish:
@@ -35,9 +43,10 @@ jobs:
       packages: write
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
+      BOT_PACKAGE_APP_ID: ${{ secrets.BOT_PACKAGE_APP_ID }}
 
     steps:
-      - name: Generate GitHub App Token
+      - name: Generate GitHub App Token (Checkout)
         id: app-token
         if: env.BOT_APP_ID != ''
         uses: actions/create-github-app-token@v1
@@ -45,6 +54,26 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+
+      - name: Generate GitHub App Token (Publish)
+        id: publish-token
+        if: env.BOT_PACKAGE_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_PACKAGE_APP_ID }}
+          private-key: ${{ secrets.BOT_PACKAGE_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Set Auth Token
+        id: auth
+        run: |
+          TOKEN="${{ secrets.NPM_TOKEN || steps.publish-token.outputs.token }}"
+          if [ -z "$TOKEN" ]; then
+            echo "❌ No NPM_TOKEN or BOT_PACKAGE credentials provided"
+            exit 1
+          fi
+          echo "token=$TOKEN" >> $GITHUB_OUTPUT
+          echo "::add-mask::$TOKEN"
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -76,21 +105,21 @@ jobs:
         with:
           node-version: ${{ inputs.node_version }}
           registry-url: ${{ inputs.registry_url }}
-          scope: '@remsoft-sas'
+          scope: "@remsoft-sas"
           cache: ${{ steps.pm.outputs.manager }}
 
       - name: Configure Authentication
         run: |
           # Extraer el dominio (ej: //npm.pkg.github.com/)
           DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
-          
+
           # Crear .npmrc local con referencia a variable de entorno
           echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
-          
+
           # Forzar el registro para el scope de la organización
           echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Install Dependencies
         run: |
@@ -102,7 +131,7 @@ jobs:
             npm ci
           fi
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Build Package
         run: ${{ steps.pm.outputs.command }} run build
@@ -110,5 +139,4 @@ jobs:
       - name: Publish Package
         run: ${{ steps.pm.outputs.command }} publish --registry ${{ inputs.registry_url }} --no-git-checks
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
+          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
