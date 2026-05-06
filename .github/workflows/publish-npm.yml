@@ -169,12 +169,13 @@ jobs:
         run: |
           PM="${{ steps.pm.outputs.manager }}"
           TAG="${{ steps.env.outputs.tag }}"
+          REGISTRY="${{ inputs.registry_url }}"
           if [[ "$PM" == "pnpm" ]]; then
-            pnpm publish --tag "$TAG" --access public --no-git-checks
+            pnpm publish --tag "$TAG" --access public --no-git-checks --registry "$REGISTRY"
           elif [[ "$PM" == "yarn" ]]; then
-            yarn publish --tag "$TAG" --access public
+            yarn publish --tag "$TAG" --access public --registry "$REGISTRY"
           else
-            npm publish --tag "$TAG" --access public
+            npm publish --tag "$TAG" --access public --registry "$REGISTRY"
           fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
