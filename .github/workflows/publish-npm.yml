@@ -44,8 +44,10 @@ jobs:
     name: Publish to Registry
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: write
+      issues: write
+      pull-requests: write
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
       BOT_PACKAGE_APP_ID: ${{ secrets.BOT_PACKAGE_APP_ID }}
@@ -74,7 +76,6 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
-          # Prioridad MÁXIMA al NPM_TOKEN (manual) para permitir la creación inicial del paquete
           if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
             SOURCE="MANUAL_TOKEN"
             TOKEN="${{ secrets.NPM_TOKEN }}"
@@ -85,18 +86,23 @@ jobs:
             SOURCE="GITHUB_TOKEN_FALLBACK"
             TOKEN="${{ github.token }}"
           fi
-          
-          echo "auth_source=$SOURCE" >> $GITHUB_OUTPUT
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
           echo "::add-mask::$TOKEN"
-          
-          PREFIX=$(echo "$TOKEN" | cut -c 1-4)
-          echo "Using $SOURCE (Prefix: ${PREFIX}...) for repository: ${{ github.event.repository.name }}"
 
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
           token: ${{ steps.app-token.outputs.token || github.token }}
+          fetch-depth: 0
+
+      - name: Auto Versioning (Develop)
+        if: github.ref_name == 'develop'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          BASE_VERSION=$(echo $VERSION | cut -d'-' -f1)
+          NEW_VERSION="${BASE_VERSION}-beta.${{ github.run_number }}"
+          echo "🚀 Develop branch detected. Setting version to $NEW_VERSION"
+          npm version $NEW_VERSION --no-git-tag-version
 
       - name: Detect package manager
         id: pm
@@ -127,7 +133,6 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          echo "Applying configuration for source: ${{ steps.auth.outputs.auth_source }}"
           npm config set //npm.pkg.github.com/:_authToken "${{ steps.auth.outputs.token }}"
           npm config set @remsoft-sas:registry "https://npm.pkg.github.com/"
 
@@ -146,7 +151,22 @@ jobs:
       - name: Build Package
         run: ${{ steps.pm.outputs.command }} run build
 
-      - name: Publish Package
+      - name: Semantic Release (Main)
+        if: github.ref_name == 'main'
+        run: |
+          # Instalar plugins necesarios para GitHub Packages
+          npm install -g semantic-release @semantic-release/github @semantic-release/npm @semantic-release/changelog @semantic-release/git
+          
+          # Ejecutar semantic-release con configuración inline para evitar archivos en el repo
+          npx semantic-release \
+            --branches main \
+            --plugins "@semantic-release/commit-analyzer,@semantic-release/release-notes-generator,@semantic-release/changelog,@semantic-release/npm,@semantic-release/github,@semantic-release/git"
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NPM_TOKEN: ${{ steps.auth.outputs.token }}
+
+      - name: Publish Package (Develop/Others)
+        if: github.ref_name != 'main'
         run: |
           ${{ steps.pm.outputs.command }} publish --registry https://npm.pkg.github.com/ --tag ${{ inputs.tag }} --no-git-checks
         env:
