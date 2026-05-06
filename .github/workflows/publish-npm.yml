@@ -69,15 +69,14 @@ jobs:
         run: |
           # Prioridad: Token manual > Bot de Paquetes > github.token (automático del repo)
           if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
-            echo "source=manual" >> $GITHUB_OUTPUT
-            echo "token=${{ secrets.NPM_TOKEN }}" >> $GITHUB_OUTPUT
+            TOKEN="${{ secrets.NPM_TOKEN }}"
           elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
-            echo "source=bot" >> $GITHUB_OUTPUT
-            echo "token=${{ steps.publish-token.outputs.token }}" >> $GITHUB_OUTPUT
+            TOKEN="${{ steps.publish-token.outputs.token }}"
           else
-            echo "source=github_token" >> $GITHUB_OUTPUT
-            echo "token=${{ github.token }}" >> $GITHUB_OUTPUT
+            TOKEN="${{ github.token }}"
           fi
+          echo "token=$TOKEN" >> $GITHUB_OUTPUT
+          echo "::add-mask::$TOKEN"
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -108,17 +107,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
-          registry-url: ${{ inputs.registry_url }}
           scope: "@remsoft-sas"
           cache: ${{ steps.pm.outputs.manager }}
 
       - name: Configure Authentication
         run: |
-          # Limpieza y configuración ultra-explícita
+          # Limpiar URL y asegurar que DOMAIN sea //npm.pkg.github.com
           DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
-          echo "registry=${{ inputs.registry_url }}" > .npmrc
-          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" >> .npmrc
+          
+          # NO poner registry global. Dejar que NPM sea el default para evitar 404.
+          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
           echo "${DOMAIN}/:always-auth=true" >> .npmrc
+          
+          # Solo mapear nuestro scope al registro de GitHub
           echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
@@ -139,6 +140,6 @@ jobs:
         run: ${{ steps.pm.outputs.command }} run build
 
       - name: Publish Package
-        run: ${{ steps.pm.outputs.command }} publish --no-git-checks
+        run: ${{ steps.pm.outputs.command }} publish --registry ${{ inputs.registry_url }} --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
