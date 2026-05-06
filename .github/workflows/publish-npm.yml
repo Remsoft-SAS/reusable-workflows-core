@@ -76,8 +76,6 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
-          # Prioridad para GitHub Packages: github.token (Nativo) > NPM_TOKEN > Bot
-          # Usamos github.token por defecto para máxima compatibilidad con los permisos del repo
           if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
             SOURCE="MANUAL_TOKEN"
             TOKEN="${{ secrets.NPM_TOKEN }}"
@@ -92,10 +90,9 @@ jobs:
             TOKEN="${{ github.token }}"
           fi
           
-          echo "auth_source=$SOURCE" >> $GITHUB_OUTPUT
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
           echo "::add-mask::$TOKEN"
-          echo "Using $SOURCE for publication."
+          echo "auth_source=$SOURCE" >> $GITHUB_OUTPUT
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -141,8 +138,16 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          npm config set //npm.pkg.github.com/:_authToken "${{ steps.auth.outputs.token }}"
-          npm config set @remsoft-sas:registry "https://npm.pkg.github.com/"
+          echo "Applying configuration for source: ${{ steps.auth.outputs.auth_source }}"
+          
+          # Crear .npmrc local ultra-simplificado y compatible con pnpm
+          echo "//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
+          echo "@remsoft-sas:registry=https://npm.pkg.github.com/" >> .npmrc
+          
+          # Evitar que pnpm use registros cacheados sin auth
+          echo "always-auth=true" >> .npmrc
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Install Dependencies
         run: |
@@ -173,6 +178,7 @@ jobs:
       - name: Publish Package (Develop/Others)
         if: github.ref_name != 'main'
         run: |
-          ${{ steps.pm.outputs.command }} publish --registry https://npm.pkg.github.com/ --tag ${{ inputs.tag }} --no-git-checks
+          # Usar pnpm publish directamente confiando en el .npmrc local
+          ${{ steps.pm.outputs.command }} publish --tag ${{ inputs.tag }} --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
