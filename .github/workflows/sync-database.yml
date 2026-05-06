@@ -3,6 +3,10 @@ name: Sync Database (Drizzle)
 on:
   workflow_call:
     inputs:
+      environment:
+        required: false
+        type: string
+        description: "Entorno de GitHub (ej: develop, production)"
       node_version:
         required: false
         type: string
@@ -14,19 +18,18 @@ on:
         description: "Comando de sincronización (ej: pnpm db:push o pnpm db:migrate)"
     secrets:
       DATABASE_URL:
-        required: true
-        description: "URL de conexión a la base de datos"
+        required: false
       BOT_APP_ID:
         required: false
-        description: "ID del Bot de Infraestructura para el checkout"
       BOT_PRIVATE_KEY:
         required: false
-        description: "Key del Bot de Infraestructura"
 
 jobs:
   sync:
     name: Database Sync
     runs-on: ubuntu-latest
+    # Ahora el entorno se define aquí dentro
+    environment: ${{ inputs.environment }}
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
     steps:

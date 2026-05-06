@@ -48,6 +48,7 @@ Our workflows automatically detect and inject secrets from your repository (or e
 | `deploy-s3-cloudfront.yml` | `S3_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID` | `AWS_ROLE_ARN_DEV/PDN` |
 | `ci-node.yml` | `NODE_VERSION` | `DATABASE_URL` (Optional) |
 | `publish-npm.yml` | `PACKAGE_NAME` | `NPM_TOKEN`, `GITHUB_TOKEN` |
+| `sync-database.yml` | - | `DATABASE_URL` |
 
 ---
 
@@ -63,6 +64,7 @@ For deep dives into each workflow and our architectural strategy, see the [docs/
 - [🚀 CI Node.js](./docs/ci-node.md)
 - [🐍 CI Python](./docs/ci-python.md)
 - [📦 NPM Publishing](./docs/publish-npm.md)
+- [🗄️ Database Sync (Drizzle)](./docs/sync-database.md)
 
 ---
 
