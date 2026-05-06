@@ -10,7 +10,7 @@ on:
       registry_url:
         required: false
         type: string
-        default: "https://npm.pkg.github.com/"
+        default: "https://npm.pkg.github.com"
         description: "URL del registro NPM (GitHub Packages por defecto)"
       node_version:
         required: false
@@ -109,14 +109,12 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          # Limpiar URL y asegurar que DOMAIN sea //npm.pkg.github.com
+          # Asegurar que el dominio no tenga barra final para el match de auth
           DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
           
-          # NO poner registry global para evitar errores 404 con paquetes públicos
-          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
+          # Escribir el TOKEN REAL directamente en el archivo para máxima compatibilidad con pnpm
+          echo "${DOMAIN}/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
           echo "${DOMAIN}/:always-auth=true" >> .npmrc
-          
-          # Solo usar GitHub para el scope de la organización
           echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
