@@ -23,18 +23,18 @@ on:
         default: "latest"
         description: "Tag de NPM (latest, beta, etc.)"
     secrets:
-      NPM_TOKEN:
+      NPM_SECRET:
         required: false
-        description: "Token manual (opcional si se usa Bot)"
+        description: "Token manual (PAT) - Nombre estándar de la organización"
       BOT_APP_ID:
         required: false
-        description: "ID del Bot de Infraestructura (para checkout)"
+        description: "ID del Bot de Infraestructura"
       BOT_PRIVATE_KEY:
         required: false
         description: "Key del Bot de Infraestructura"
       BOT_PACKAGE_APP_ID:
         required: false
-        description: "ID del Bot de Paquetes (para publicación)"
+        description: "ID del Bot de Paquetes"
       BOT_PACKAGE_PRIVATE_KEY:
         required: false
         description: "Key del Bot de Paquetes"
@@ -76,23 +76,21 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
-          if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
-            SOURCE="MANUAL_TOKEN"
-            TOKEN="${{ secrets.NPM_TOKEN }}"
-          elif [[ "${{ inputs.registry_url }}" == *"npm.pkg.github.com"* ]]; then
-            SOURCE="GITHUB_TOKEN_NATIVE"
-            TOKEN="${{ github.token }}"
+          # Prioridad: NPM_SECRET > Bot > github.token
+          if [[ -n "${{ secrets.NPM_SECRET }}" ]]; then
+            SOURCE="MANUAL_PAT (NPM_SECRET)"
+            TOKEN="${{ secrets.NPM_SECRET }}"
           elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
-            SOURCE="BOT_PACKAGE_TOKEN"
+            SOURCE="BOT_TOKEN"
             TOKEN="${{ steps.publish-token.outputs.token }}"
           else
-            SOURCE="GITHUB_TOKEN_FALLBACK"
+            SOURCE="GITHUB_TOKEN"
             TOKEN="${{ github.token }}"
           fi
           
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
           echo "::add-mask::$TOKEN"
-          echo "auth_source=$SOURCE" >> $GITHUB_OUTPUT
+          echo "Using $SOURCE for authentication."
 
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -106,7 +104,7 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           BASE_VERSION=$(echo $VERSION | cut -d'-' -f1)
           NEW_VERSION="${BASE_VERSION}-beta.${{ github.run_number }}"
-          echo "🚀 Develop branch detected. Setting version to $NEW_VERSION"
+          echo "🚀 Setting version to $NEW_VERSION"
           npm version $NEW_VERSION --no-git-tag-version
 
       - name: Detect package manager
@@ -138,14 +136,8 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          echo "Applying configuration for source: ${{ steps.auth.outputs.auth_source }}"
-          
-          # Crear .npmrc local ultra-simplificado y compatible con pnpm
           echo "//npm.pkg.github.com/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
           echo "@remsoft-sas:registry=https://npm.pkg.github.com/" >> .npmrc
-          
-          # Evitar que pnpm use registros cacheados sin auth
-          echo "always-auth=true" >> .npmrc
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
@@ -178,7 +170,6 @@ jobs:
       - name: Publish Package (Develop/Others)
         if: github.ref_name != 'main'
         run: |
-          # Usar pnpm publish directamente confiando en el .npmrc local
           ${{ steps.pm.outputs.command }} publish --tag ${{ inputs.tag }} --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
