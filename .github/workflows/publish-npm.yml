@@ -1,4 +1,4 @@
-name: Publish NPM Package (Reusable)
+name: Publish NPM Package (Standard)
 
 on:
   workflow_call:
@@ -6,43 +6,35 @@ on:
       package_name:
         required: true
         type: string
-        description: 'Nombre del paquete ej: @org/package-name'
+        description: 'Nombre del paquete (ej: @remsoft-sas/my-package)'
+      registry_url:
+        required: false
+        type: string
+        default: 'https://npm.pkg.github.com'
+        description: 'URL del registro NPM (GitHub Packages por defecto)'
       node_version:
         required: false
         type: string
         default: '22'
-      registry_url:
-        required: false
-        type: string
-        default: 'https://registry.npmjs.org'
-        description: 'Registry URL. Usar https://npm.pkg.github.com para GitHub Packages'
-      run_migrations:
-        required: false
-        type: boolean
-        default: false
-        description: 'Correr migraciones y seeders despues de publicar'
-
+        description: 'Versión de Node.js'
     secrets:
+      NPM_TOKEN:
+        required: true
+        description: 'Token de autenticación para el registro NPM'
       BOT_APP_ID:
         required: false
       BOT_PRIVATE_KEY:
         required: false
-      NPM_TOKEN:
-        required: true
-      DATABASE_URL:
-        required: false
 
 jobs:
   publish:
+    name: Publish to Registry
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+      packages: write
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
-    outputs:
-      environment: ${{ steps.env.outputs.environment }}
-      version: ${{ steps.version.outputs.version }}
 
     steps:
       - name: Generate GitHub App Token
@@ -54,220 +46,34 @@ jobs:
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
 
-      - uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           token: ${{ steps.app-token.outputs.token || github.token }}
-
-      - name: Detect package manager
-        id: pm
-        run: |
-          if [ -f "pnpm-lock.yaml" ]; then
-            echo "manager=pnpm" >> $GITHUB_OUTPUT
-          elif [ -f "yarn.lock" ]; then
-            echo "manager=yarn" >> $GITHUB_OUTPUT
-          else
-            echo "manager=npm" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Setup pnpm
-        if: steps.pm.outputs.manager == 'pnpm'
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
           registry-url: ${{ inputs.registry_url }}
-          cache: ${{ steps.pm.outputs.manager }}
+          scope: '@remsoft-sas'
 
-      - name: Configure registry auth
+      - name: Configure Authentication
         run: |
-          echo "//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}" >> ~/.npmrc
+          # Extraer el dominio del registry_url para la configuración de .npmrc
+          DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
+          echo "${DOMAIN}/:_authToken=${NODE_AUTH_TOKEN}" > ~/.npmrc
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Detect environment
-        id: env
-        run: |
-          if [[ "${{ github.ref }}" == refs/heads/develop ]]; then
-            echo "environment=develop" >> $GITHUB_OUTPUT
-            echo "tag=beta" >> $GITHUB_OUTPUT
-            echo "prerelease=true" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.ref }}" == refs/heads/main ]]; then
-            echo "environment=production" >> $GITHUB_OUTPUT
-            echo "tag=latest" >> $GITHUB_OUTPUT
-            echo "prerelease=false" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "environment=production" >> $GITHUB_OUTPUT
-            echo "tag=latest" >> $GITHUB_OUTPUT
-            echo "prerelease=false" >> $GITHUB_OUTPUT
-            VERSION=${GITHUB_REF#refs/tags/v}
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-          else
-            echo "❌ Unknown ref: ${{ github.ref }}"
-            exit 1
-          fi
+      - name: Install Dependencies
+        run: npm ci
 
-      - name: Install dependencies
-        run: |
-          PM="${{ steps.pm.outputs.manager }}"
-          if [[ "$PM" == "pnpm" ]]; then
-            pnpm install --frozen-lockfile
-          elif [[ "$PM" == "yarn" ]]; then
-            yarn install --frozen-lockfile
-          else
-            npm ci
-          fi
+      - name: Build Package
+        run: npm run build
 
-      - name: Build package
-        run: |
-          PM="${{ steps.pm.outputs.manager }}"
-          if [[ "$PM" == "pnpm" ]]; then
-            pnpm run build
-          elif [[ "$PM" == "yarn" ]]; then
-            yarn build
-          else
-            npm run build
-          fi
-
-      - name: Bump beta version
-        id: version
-        if: steps.env.outputs.prerelease == 'true'
-        run: |
-          BASE=$(node -p "require('./package.json').version")
-          LATEST_BETA=$(npm view "${{ inputs.package_name }}@beta" version 2>/dev/null || echo "none")
-
-          if [[ "$LATEST_BETA" == "none" ]] || [[ ! "$LATEST_BETA" =~ -beta\. ]]; then
-            NEW_VERSION="${BASE}-beta.0"
-          else
-            BETA_NUM=$(echo "$LATEST_BETA" | grep -oP 'beta\.(\d+)' | tail -1 | grep -oP '\d+')
-            NEW_VERSION="${BASE}-beta.$((BETA_NUM + 1))"
-          fi
-
-          npm version "$NEW_VERSION" --no-git-tag-version --allow-same-version
-          echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
-          echo "📦 New version: $NEW_VERSION"
-
-      - name: Set version from tag
-        if: steps.env.outputs.environment == 'production' && github.ref == 'refs/tags/*'
-        run: |
-          npm version ${{ steps.env.outputs.version }} --no-git-tag-version --allow-same-version
-
-      - name: Check if version exists on registry
-        id: check
-        run: |
-          PKG_VERSION=$(node -p "require('./package.json').version")
-          if npm view "${{ inputs.package_name }}@${PKG_VERSION}" version 2>/dev/null; then
-            echo "exists=true" >> $GITHUB_OUTPUT
-            echo "⚠️ Version ${PKG_VERSION} already exists"
-          else
-            echo "exists=false" >> $GITHUB_OUTPUT
-            echo "✅ Version ${PKG_VERSION} is new"
-          fi
+      - name: Publish Package
+        run: npm publish --registry ${{ inputs.registry_url }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish package
-        if: steps.check.outputs.exists == 'false'
-        run: npm publish --tag ${{ steps.env.outputs.tag }} --access public --registry ${{ inputs.registry_url }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref_name }}
-          release_name: ${{ inputs.package_name }} ${{ github.ref_name }}
-          body: |
-            ## ${{ inputs.package_name }} ${{ steps.env.outputs.version }}
-            Published to registry: ${{ inputs.registry_url }}
-          draft: false
-          prerelease: false
-
-      - name: Summary
-        run: |
-          echo "## 📦 NPM Publish Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Package:** ${{ inputs.package_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Version:** $(node -p "require('./package.json').version")" >> $GITHUB_STEP_SUMMARY
-          echo "**Tag:** ${{ steps.env.outputs.tag }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** ${{ steps.env.outputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Registry:** ${{ inputs.registry_url }}" >> $GITHUB_STEP_SUMMARY
-
-  migrations:
-    runs-on: ubuntu-latest
-    needs: publish
-    if: inputs.run_migrations == true
-    environment: ${{ needs.publish.outputs.environment }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Detect package manager
-        id: pm
-        run: |
-          if [ -f "pnpm-lock.yaml" ]; then
-            echo "manager=pnpm" >> $GITHUB_OUTPUT
-          elif [ -f "yarn.lock" ]; then
-            echo "manager=yarn" >> $GITHUB_OUTPUT
-          else
-            echo "manager=npm" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Setup pnpm
-        if: steps.pm.outputs.manager == 'pnpm'
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ inputs.node_version }}
-          cache: ${{ steps.pm.outputs.manager }}
-
-      - name: Install dependencies
-        run: |
-          PM="${{ steps.pm.outputs.manager }}"
-          if [[ "$PM" == "pnpm" ]]; then
-            pnpm install --frozen-lockfile
-          elif [[ "$PM" == "yarn" ]]; then
-            yarn install --frozen-lockfile
-          else
-            npm ci
-          fi
-
-      - name: Build
-        run: |
-          PM="${{ steps.pm.outputs.manager }}"
-          if [[ "$PM" == "pnpm" ]]; then
-            pnpm run build
-          elif [[ "$PM" == "yarn" ]]; then
-            yarn build
-          else
-            npm run build
-          fi
-
-      - name: Run migrations
-        run: npm run migration:run
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          NODE_ENV: ${{ needs.publish.outputs.environment }}
-
-      - name: Run seeders
-        run: npm run seed:run
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          NODE_ENV: ${{ needs.publish.outputs.environment }}
-
-      - name: Summary
-        run: |
-          echo "## 🗄️ Database Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** ${{ needs.publish.outputs.environment }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Migrations:** ✅" >> $GITHUB_STEP_SUMMARY
-          echo "**Seeders:** ✅" >> $GITHUB_STEP_SUMMARY
