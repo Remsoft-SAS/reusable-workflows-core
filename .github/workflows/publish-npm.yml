@@ -67,10 +67,12 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
-          TOKEN="${{ secrets.NPM_TOKEN || steps.publish-token.outputs.token }}"
-          if [ -z "$TOKEN" ]; then
-            echo "❌ No NPM_TOKEN or BOT_PACKAGE credentials provided"
-            exit 1
+          if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
+            TOKEN="${{ secrets.NPM_TOKEN }}"
+          elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
+            TOKEN="${{ steps.publish-token.outputs.token }}"
+          else
+            TOKEN="${{ github.token }}" # Fallback al token del workflow si nada más está disponible
           fi
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
           echo "::add-mask::$TOKEN"
@@ -104,18 +106,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node_version }}
+          registry-url: ${{ inputs.registry_url }}
           scope: "@remsoft-sas"
           cache: ${{ steps.pm.outputs.manager }}
 
-      - name: Configure Authentication
+      - name: Clean and Auth
         run: |
-          # Asegurar que el dominio no tenga barra final para el match de auth
-          DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
-          
-          # Escribir el TOKEN REAL directamente en el archivo para máxima compatibilidad con pnpm
-          echo "${DOMAIN}/:_authToken=${NODE_AUTH_TOKEN}" > .npmrc
-          echo "${DOMAIN}/:always-auth=true" >> .npmrc
-          echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
+          # Eliminar cualquier .npmrc que pueda interferir
+          rm -f .npmrc
+          # El archivo .npmrc será generado automáticamente por setup-node en el home del runner
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
@@ -135,6 +134,6 @@ jobs:
         run: ${{ steps.pm.outputs.command }} run build
 
       - name: Publish Package
-        run: ${{ steps.pm.outputs.command }} publish --registry ${{ inputs.registry_url }} --no-git-checks
+        run: ${{ steps.pm.outputs.command }} publish --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
