@@ -11,7 +11,7 @@ on:
         required: false
         type: string
         default: "https://npm.pkg.github.com"
-        description: "URL del registro NPM (GitHub Packages por defecto)"
+        description: "URL del registro NPM"
       node_version:
         required: false
         type: string
@@ -67,12 +67,14 @@ jobs:
       - name: Set Auth Token
         id: auth
         run: |
-          # Prioridad: Token manual > Bot de Paquetes > github.token (automático del repo)
           if [[ -n "${{ secrets.NPM_TOKEN }}" ]]; then
+            echo "auth_source=MANUAL_TOKEN" >> $GITHUB_OUTPUT
             TOKEN="${{ secrets.NPM_TOKEN }}"
           elif [[ -n "${{ steps.publish-token.outputs.token }}" ]]; then
+            echo "auth_source=BOT_PACKAGE_TOKEN" >> $GITHUB_OUTPUT
             TOKEN="${{ steps.publish-token.outputs.token }}"
           else
+            echo "auth_source=GITHUB_TOKEN_FALLBACK" >> $GITHUB_OUTPUT
             TOKEN="${{ github.token }}"
           fi
           echo "token=$TOKEN" >> $GITHUB_OUTPUT
@@ -112,17 +114,17 @@ jobs:
 
       - name: Configure Authentication
         run: |
-          # Limpiar URL y asegurar que DOMAIN sea //npm.pkg.github.com
-          DOMAIN=$(echo "${{ inputs.registry_url }}" | sed -e 's|^https:||' -e 's|/$||')
+          echo "Using auth source: ${{ steps.auth.outputs.auth_source }}"
           
-          # NO poner registry global. Dejar que NPM sea el default para evitar 404.
-          echo "${DOMAIN}/:_authToken=\${NODE_AUTH_TOKEN}" > .npmrc
-          echo "${DOMAIN}/:always-auth=true" >> .npmrc
+          # Configurar el token para el dominio de GitHub
+          npm config set //npm.pkg.github.com/:_authToken ${{ steps.auth.outputs.token }}
           
-          # Solo mapear nuestro scope al registro de GitHub
-          echo "@remsoft-sas:registry=${{ inputs.registry_url }}" >> .npmrc
-        env:
-          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
+          # Configurar el registro para el scope de la organización
+          # Usamos la URL base para el scope para maximizar compatibilidad
+          npm config set @remsoft-sas:registry https://npm.pkg.github.com/
+          
+          # Asegurar autenticación siempre
+          npm config set //npm.pkg.github.com/:always-auth true
 
       - name: Install Dependencies
         run: |
@@ -133,13 +135,11 @@ jobs:
           else
             npm ci
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Build Package
         run: ${{ steps.pm.outputs.command }} run build
 
       - name: Publish Package
-        run: ${{ steps.pm.outputs.command }} publish --registry ${{ inputs.registry_url }} --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          # Intentar publicar forzando el registro de la organización
+          ${{ steps.pm.outputs.command }} publish --registry https://npm.pkg.github.com/ --no-git-checks
