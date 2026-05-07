@@ -86,6 +86,10 @@ jobs:
             npm ci
           fi
 
+      - name: Install expect
+        if: ${{ inputs.auto_confirm }}
+        run: sudo apt-get install -y -qq expect
+
       - name: Run Database Sync
         run: |
           cat > /tmp/drizzle_push.exp << 'EXPECT_EOF'
