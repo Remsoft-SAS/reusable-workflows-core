@@ -14,13 +14,8 @@ on:
       command:
         required: false
         type: string
-        default: "pnpm db:push"
-        description: "Comando de sincronización (ej: pnpm db:push o pnpm db:migrate)"
-      auto_confirm:
-        required: false
-        type: boolean
-        default: true
-        description: "Confirmar automáticamente el prompt interactivo de drizzle-kit push (necesario en CI)"
+        default: "pnpm db:migrate"
+        description: "Comando de sincronización (ej: pnpm db:migrate)"
     secrets:
       DATABASE_URL:
         required: false
@@ -86,31 +81,7 @@ jobs:
             npm ci
           fi
 
-      - name: Install expect
-        if: ${{ inputs.auto_confirm }}
-        run: sudo apt-get install -y -qq expect
-
       - name: Run Database Sync
-        run: |
-          cat > /tmp/drizzle_push.exp << 'EXPECT_EOF'
-          log_user 1
-          set timeout 120
-          set cmd [lindex $argv 0]
-          spawn bash -c $cmd
-          expect {
-            -re {No,?\s*abort} {
-              send "\033\[B\r"
-              exp_continue
-            }
-            eof
-          }
-          set result [wait]
-          exit [lindex $result 3]
-          EXPECT_EOF
-          if [[ "${{ inputs.auto_confirm }}" == "true" ]]; then
-            expect /tmp/drizzle_push.exp '${{ inputs.command }}'
-          else
-            ${{ inputs.command }}
-          fi
+        run: ${{ inputs.command }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
