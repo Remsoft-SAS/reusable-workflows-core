@@ -88,25 +88,22 @@ jobs:
 
       - name: Run Database Sync
         run: |
-          if [[ "${{ inputs.auto_confirm }}" == "true" ]]; then
-            # drizzle-kit push muestra un prompt interactivo con "No, abort" como opción
-            # por defecto. Usamos expect para crear un pseudo-TTY y navegar hasta "Yes".
-            cat > /tmp/drizzle_push.exp << 'EXPECT_EOF'
-            log_user 1
-            set timeout 120
-            set cmd [lindex $argv 0]
-            spawn bash -c $cmd
-            expect {
-              -re {No,?\s*abort} {
-                # Cursor está en "No, abort" — bajar al "Yes" y confirmar
-                send "\033\[B\r"
-                exp_continue
-              }
-              eof
+          cat > /tmp/drizzle_push.exp << 'EXPECT_EOF'
+          log_user 1
+          set timeout 120
+          set cmd [lindex $argv 0]
+          spawn bash -c $cmd
+          expect {
+            -re {No,?\s*abort} {
+              send "\033\[B\r"
+              exp_continue
             }
-            set result [wait]
-            exit [lindex $result 3]
-            EXPECT_EOF
+            eof
+          }
+          set result [wait]
+          exit [lindex $result 3]
+          EXPECT_EOF
+          if [[ "${{ inputs.auto_confirm }}" == "true" ]]; then
             expect /tmp/drizzle_push.exp '${{ inputs.command }}'
           else
             ${{ inputs.command }}
