@@ -16,6 +16,11 @@ on:
         type: string
         default: "pnpm db:push"
         description: "Comando de sincronización (ej: pnpm db:push o pnpm db:migrate)"
+      auto_confirm:
+        required: false
+        type: boolean
+        default: true
+        description: "Confirmar automáticamente el prompt interactivo de drizzle-kit push (necesario en CI)"
     secrets:
       DATABASE_URL:
         required: false
@@ -82,6 +87,20 @@ jobs:
           fi
 
       - name: Run Database Sync
-        run: ${{ inputs.command }}
+        run: |
+          if [[ "${{ inputs.auto_confirm }}" == "true" ]]; then
+            expect -c "
+              set timeout 120
+              spawn bash -c \"${{ inputs.command }}\"
+              expect {
+                -re {Yes.*statements} { send \"\r\"; exp_continue }
+                eof
+              }
+              lassign [wait] pid spawnid os_error_flag value
+              exit \$value
+            "
+          else
+            ${{ inputs.command }}
+          fi
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
