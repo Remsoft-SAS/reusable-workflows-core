@@ -103,8 +103,9 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           BASE_VERSION=$(echo $VERSION | cut -d'-' -f1)
-          NEW_VERSION="${BASE_VERSION}-beta.${{ github.run_number }}"
-          echo "🚀 Setting version to $NEW_VERSION"
+          TIMESTAMP=$(date +%Y%m%d%H%M%S)
+          NEW_VERSION="${BASE_VERSION}-beta.${TIMESTAMP}"
+          echo "🚀 Setting unique version to $NEW_VERSION"
           npm version $NEW_VERSION --no-git-tag-version
 
       - name: Detect package manager
