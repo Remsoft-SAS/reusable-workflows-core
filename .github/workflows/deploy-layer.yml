@@ -34,6 +34,11 @@ on:
         type: boolean
         default: true
         description: 'Actualizar todas las lambdas que usan este layer'
+      registry_tag:
+        required: false
+        type: string
+        default: 'latest'
+        description: 'Tag de npm a usar para paquetes @remsoft-sas/* (latest, beta, next)'
 
     secrets:
       BOT_APP_ID:
@@ -85,18 +90,44 @@ jobs:
         with:
           node-version: ${{ inputs.node_version }}
 
+      - name: Set registry tag for @remsoft-sas/* packages
+        if: inputs.registry_tag != 'latest'
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const tag = '${{ inputs.registry_tag }}';
+            for (const key of Object.keys(pkg.dependencies || {})) {
+              if (key.startsWith('@remsoft-sas/')) pkg.dependencies[key] = tag;
+            }
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+          "
+          echo "📌 Updated @remsoft-sas/* packages to tag: ${{ inputs.registry_tag }}"
+
       - name: Install dependencies
         run: |
-          if [ -f "package.json" ] && [ -f "package-lock.json" ]; then
+          if [ -f "pnpm-lock.yaml" ]; then
+            corepack enable pnpm
+            pnpm install --no-frozen-lockfile
+          elif [ -f "package-lock.json" ]; then
             npm ci
+          elif [ -f "yarn.lock" ]; then
+            yarn install --frozen-lockfile
+          elif [ -f "package.json" ]; then
+            npm install
           else
-            echo "⏭️ No root package.json/lockfile found."
+            echo "⏭️ No package.json found."
           fi
 
       - name: Build layer
         run: |
-          npm run build 2>/dev/null || true
-          npm run build:all 2>/dev/null || true
+          if [ -f "pnpm-lock.yaml" ]; then
+            pnpm run build 2>/dev/null || true
+            pnpm run build:all 2>/dev/null || true
+          else
+            npm run build 2>/dev/null || true
+            npm run build:all 2>/dev/null || true
+          fi
 
       - name: Package layer
         run: |
