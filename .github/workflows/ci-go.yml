@@ -1,0 +1,165 @@
+name: CI Go (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      go_version:
+        required: false
+        type: string
+        default: '1.22'
+      run_tests:
+        required: false
+        type: boolean
+        default: true
+      run_lint:
+        required: false
+        type: boolean
+        default: true
+      run_build:
+        required: false
+        type: boolean
+        default: true
+      build_paths:
+        required: false
+        type: string
+        default: './cmd/...'
+        description: 'Space-separated list of packages to build (e.g. ./cmd/... or ./cmd/auth ./cmd/orgs)'
+      test_paths:
+        required: false
+        type: string
+        default: './...'
+        description: 'Packages to test'
+      upload_artifact:
+        required: false
+        type: boolean
+        default: false
+        description: 'Upload compiled binaries as artifact'
+      artifact_name:
+        required: false
+        type: string
+        default: 'go-build'
+      architecture:
+        required: false
+        type: string
+        default: 'arm64'
+        description: 'Target architecture: arm64 or amd64'
+      working_directory:
+        required: false
+        type: string
+        default: '.'
+        description: 'Directory containing go.mod'
+
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    env:
+      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: env.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Configure Git for Private Access
+        run: |
+          TOKEN="${{ steps.app-token.outputs.token || github.token }}"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ inputs.go_version }}
+          cache-dependency-path: ${{ inputs.working_directory }}/go.sum
+
+      - name: Download dependencies
+        working-directory: ${{ inputs.working_directory }}
+        run: go mod download
+
+      - name: Verify dependencies
+        working-directory: ${{ inputs.working_directory }}
+        run: go mod verify
+
+      - name: Run lint (go vet)
+        if: inputs.run_lint == true
+        working-directory: ${{ inputs.working_directory }}
+        run: go vet ./...
+
+      - name: Install staticcheck
+        if: inputs.run_lint == true
+        run: go install honnef.co/go/tools/cmd/staticcheck@latest
+
+      - name: Run staticcheck
+        if: inputs.run_lint == true
+        working-directory: ${{ inputs.working_directory }}
+        run: staticcheck ./...
+
+      - name: Run tests
+        if: inputs.run_tests == true
+        working-directory: ${{ inputs.working_directory }}
+        run: go test -v -race -coverprofile=coverage.out ${{ inputs.test_paths }}
+
+      - name: Upload coverage
+        if: inputs.run_tests == true
+        uses: codecov/codecov-action@v4
+        with:
+          files: ${{ inputs.working_directory }}/coverage.out
+          fail_ci_if_error: false
+
+      - name: Build binaries (cross-compile linux/${{ inputs.architecture }})
+        if: inputs.run_build == true
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          GOOS: linux
+          GOARCH: ${{ inputs.architecture }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          for pkg in ${{ inputs.build_paths }}; do
+            # Handle glob patterns like ./cmd/...
+            if [[ "$pkg" == *"..."* ]]; then
+              BASE_DIR=$(echo "$pkg" | sed 's/\.\.\.//')
+              for dir in ${BASE_DIR}*/; do
+                [ -f "${dir}main.go" ] || continue
+                NAME=$(basename "$dir")
+                echo "Building $NAME..."
+                go build -ldflags="-s -w" -o dist/${NAME}/bootstrap ./${dir}
+              done
+            else
+              NAME=$(basename "$pkg")
+              echo "Building $NAME..."
+              go build -ldflags="-s -w" -o dist/${NAME}/bootstrap ${pkg}
+            fi
+          done
+          echo "✅ Build complete. Binaries in dist/:"
+          ls -lh dist/*/bootstrap 2>/dev/null || ls dist/
+
+      - name: Upload build artifact
+        if: inputs.upload_artifact == true && inputs.run_build == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.working_directory }}/dist/
+          retention-days: 1
+
+      - name: CI Summary
+        if: always()
+        run: |
+          echo "## Go CI Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Go Version:** ${{ inputs.go_version }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Architecture:** linux/${{ inputs.architecture }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
