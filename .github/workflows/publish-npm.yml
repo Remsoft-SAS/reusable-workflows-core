@@ -157,20 +157,7 @@ jobs:
       - name: Build Package
         run: ${{ steps.pm.outputs.command }} run build
 
-      - name: Semantic Release (Main)
-        if: github.ref_name == 'main'
-        run: |
-          npm install -g semantic-release @semantic-release/github @semantic-release/npm @semantic-release/changelog @semantic-release/git
-          npx semantic-release \
-            --branches main \
-            --plugins "@semantic-release/commit-analyzer,@semantic-release/release-notes-generator,@semantic-release/changelog,@semantic-release/npm,@semantic-release/github,@semantic-release/git"
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
-          NPM_TOKEN: ${{ steps.auth.outputs.token }}
-          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
-
-      - name: Publish Package (Develop/Others)
-        if: github.ref_name != 'main'
+      - name: Publish Package
         run: |
           ${{ steps.pm.outputs.command }} publish --tag ${{ inputs.tag }} --no-git-checks
         env:
