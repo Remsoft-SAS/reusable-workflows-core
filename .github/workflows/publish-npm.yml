@@ -167,6 +167,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           NPM_TOKEN: ${{ steps.auth.outputs.token }}
+          NODE_AUTH_TOKEN: ${{ steps.auth.outputs.token }}
 
       - name: Publish Package (Develop/Others)
         if: github.ref_name != 'main'
