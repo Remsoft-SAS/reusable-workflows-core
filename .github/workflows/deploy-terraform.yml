@@ -314,43 +314,23 @@ jobs:
           retention-days: 1
 
 # ─────────────────────────────────────────────────────────────────────────────
-# JOB 2: apply — bloqueado por aprobación manual via issue de GitHub.
-# El reviewer lee el Step Summary del job plan, luego comenta "approved" en el issue.
-# Aplica exactamente el mismo tfplan generado en el job anterior.
+# JOB 2: apply — solo corre cuando plan_only == false.
+# La aprobación es el propio workflow_dispatch manual desde la UI de Actions.
+# El reviewer lee el Step Summary del plan run anterior, luego dispara apply.
 # ─────────────────────────────────────────────────────────────────────────────
   apply:
     name: "Terraform Apply"
     needs: plan
-    if: inputs.plan_only == false && github.event_name != 'pull_request'
+    if: inputs.plan_only == false
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       contents: read
-      issues: write
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
       AWS_REGION: "us-east-1"
 
     steps:
-      - name: Request Approval
-        uses: trstringer/manual-approval@v1
-        with:
-          secret: ${{ github.token }}
-          approvers: miltonaxl
-          minimum-approvals: 1
-          exclude-workflow-initiator-as-approver: false
-          issue-title: "🚀 Terraform Apply — ${{ needs.plan.outputs.environment }} / ${{ inputs.stack_path }}"
-          issue-body: |
-            ## Aprobación requerida para desplegar
-
-            **Stack:** `${{ inputs.stack_path }}`
-            **Environment:** `${{ needs.plan.outputs.environment }}`
-            **Triggered by:** @${{ github.actor }}
-            **Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-            Revisa el plan en el Step Summary del job **Terraform Plan** del link de arriba
-            y comenta `approved` para desplegar o `denied` para cancelar.
-
       - name: Generate GitHub App Token
         id: app-token
         if: env.BOT_APP_ID != ''
