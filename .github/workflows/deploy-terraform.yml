@@ -79,23 +79,6 @@ jobs:
           private-key: ${{ secrets.BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
 
-      - name: Ensure environment gates (develop + production)
-        if: env.BOT_APP_ID != ''
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ steps.app-token.outputs.token }}
-          script: |
-            const reviewer = { type: 'User', id: 30996589 };
-            for (const env of ['develop', 'production']) {
-              await github.rest.repos.createOrUpdateEnvironment({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                environment_name: env,
-                reviewers: [reviewer],
-              });
-              core.info(`✅ Environment '${env}' configured with required reviewer`);
-            }
-
       - name: Detect Project Context
         id: context
         run: |
@@ -299,7 +282,7 @@ jobs:
             echo "\`\`\`"
             echo ""
             if [[ "${{ inputs.plan_only }}" == "false" ]]; then
-              echo "> Revisa el plan y aprueba el job **apply** en la pestaña de entornos para desplegar."
+              echo "> Revisa el plan. Se abrirá un issue automáticamente — comenta \`approved\` para desplegar."
             fi
           } >> $GITHUB_STEP_SUMMARY
 
@@ -331,8 +314,8 @@ jobs:
           retention-days: 1
 
 # ─────────────────────────────────────────────────────────────────────────────
-# JOB 2: apply — bloqueado por el gate de aprobación del environment de GitHub.
-# El reviewer lee el Step Summary del job plan, luego aprueba aquí.
+# JOB 2: apply — bloqueado por aprobación manual via issue de GitHub.
+# El reviewer lee el Step Summary del job plan, luego comenta "approved" en el issue.
 # Aplica exactamente el mismo tfplan generado en el job anterior.
 # ─────────────────────────────────────────────────────────────────────────────
   apply:
@@ -340,15 +323,34 @@ jobs:
     needs: plan
     if: inputs.plan_only == false && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    environment: ${{ needs.plan.outputs.environment }}
     permissions:
       id-token: write
       contents: read
+      issues: write
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
       AWS_REGION: "us-east-1"
 
     steps:
+      - name: Request Approval
+        uses: trstringer/manual-approval@v1
+        with:
+          secret: ${{ github.token }}
+          approvers: miltonaxl
+          minimum-approvals: 1
+          exclude-workflow-initiator-as-approver: false
+          issue-title: "🚀 Terraform Apply — ${{ needs.plan.outputs.environment }} / ${{ inputs.stack_path }}"
+          issue-body: |
+            ## Aprobación requerida para desplegar
+
+            **Stack:** `${{ inputs.stack_path }}`
+            **Environment:** `${{ needs.plan.outputs.environment }}`
+            **Triggered by:** @${{ github.actor }}
+            **Run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Revisa el plan en el Step Summary del job **Terraform Plan** del link de arriba
+            y comenta `approved` para desplegar o `denied` para cancelar.
+
       - name: Generate GitHub App Token
         id: app-token
         if: env.BOT_APP_ID != ''
