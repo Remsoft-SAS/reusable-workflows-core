@@ -3,10 +3,6 @@ name: "Terraform Deployment (Reusable)"
 on:
   workflow_call:
     inputs:
-      environment:
-        required: true
-        type: string
-        description: 'Target environment: develop or production'
       stack_path:
         required: false
         type: string
@@ -21,7 +17,7 @@ on:
         required: false
         type: boolean
         default: false
-        description: 'If true, only plan will be executed'
+        description: 'If true, only plan will be executed (no apply job)'
       additional_vars:
         required: false
         type: string
@@ -51,11 +47,14 @@ on:
       BOT_PRIVATE_KEY:
         required: false
 
+# ─────────────────────────────────────────────────────────────────────────────
+# JOB 1: plan — corre inmediatamente, sin gate de aprobación.
+# Publica el plan en Step Summary para que el reviewer lo lea antes de aprobar.
+# ─────────────────────────────────────────────────────────────────────────────
 jobs:
-  terraform:
-    name: "Terraform Execution"
+  plan:
+    name: "Terraform Plan"
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     permissions:
       id-token: write
       contents: read
@@ -63,7 +62,13 @@ jobs:
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
       AWS_REGION: "us-east-1"
-    
+
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      env_suffix:  ${{ steps.env.outputs.env_suffix }}
+      project:     ${{ steps.context.outputs.project }}
+      bucket:      ${{ steps.bucket.outputs.name }}
+
     steps:
       - name: Generate GitHub App Token
         id: app-token
@@ -83,7 +88,6 @@ jobs:
           if [ -z "$PROJECT" ]; then
             PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
           fi
-          
           echo "org=$ORG_NAME" >> $GITHUB_OUTPUT
           echo "project=$PROJECT" >> $GITHUB_OUTPUT
           echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
@@ -129,7 +133,7 @@ jobs:
           terraform_version: "1.10.0"
           terraform_wrapper: false
 
-      - name: 🛡️ Safety Guard
+      - name: Safety Guard
         run: |
           ACTION="${{ inputs.tf_action || 'apply' }}"
           ENV="${{ steps.env.outputs.environment }}"
@@ -143,7 +147,6 @@ jobs:
 
       - name: Prepare Variables
         run: |
-          # Variables de entorno adicionales
           if [ ! -z '${{ inputs.additional_vars }}' ] && [ '${{ inputs.additional_vars }}' != '{}' ]; then
             echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
           fi
@@ -151,8 +154,6 @@ jobs:
           echo "TF_VAR_aws_region=${{ env.AWS_REGION }}" >> $GITHUB_ENV
           echo "TF_VAR_project=${{ steps.context.outputs.project }}" >> $GITHUB_ENV
           echo "TF_VAR_org=${{ steps.context.outputs.org }}" >> $GITHUB_ENV
-
-          # 🚀 Smart Discovery: Inyectar automáticamente cualquier secreto que empiece con TF_VAR_
           echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | startswith("TF_VAR_")) | "TF_VAR_\(.key | sub("TF_VAR_"; "") | ascii_downcase)=\(.value)"' >> $GITHUB_ENV
 
       - name: Inject provider and backend
@@ -163,7 +164,6 @@ jobs:
           else
             STACK_NAME=$(basename "${{ inputs.stack_path }}")
           fi
-          
           ENV="${{ steps.env.outputs.environment }}"
           BUCKET="${{ steps.bucket.outputs.name }}"
           REGION="${{ env.AWS_REGION }}"
@@ -178,11 +178,11 @@ jobs:
               }
             }
             backend "s3" {
-              bucket       = "${BUCKET}"
-              key          = "${ENV}/${STACK_NAME}/terraform.tfstate"
-              region       = "${REGION}"
-              encrypt      = true
-              use_lockfile = true
+              bucket         = "${BUCKET}"
+              key            = "${ENV}/${STACK_NAME}/terraform.tfstate"
+              region         = "${REGION}"
+              encrypt        = true
+              use_lockfile   = true
               dynamodb_table = "${BUCKET/states/lock}"
             }
           }
@@ -198,8 +198,6 @@ jobs:
             }
           }
           EOF
-          
-          # Formatear el archivo generado para evitar errores de fmt posteriores
           terraform fmt "${{ inputs.stack_path }}/_provider.tf" || true
 
       - name: Terraform Format Check
@@ -215,7 +213,6 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: |
           if [ ! -f .tflint.hcl ]; then
-            echo "--- Generando configuración estándar de TFLint ---"
             printf 'plugin "terraform" {\n  enabled = true\n  preset  = "recommended"\n}\n\nrule "terraform_module_pinned_source" {\n  enabled = false\n}\n\nrule "terraform_unused_declarations" {\n  enabled = false\n}\n' > .tflint.hcl
           fi
           tflint --init
@@ -237,20 +234,16 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: terraform validate
 
-      - name: 🔄 Force Recreate (Targeted Destroy + Wait)
+      - name: Force Recreate (Targeted Destroy + Wait)
         if: inputs.tf_recreate == true && inputs.tf_target != ''
         working-directory: ${{ inputs.stack_path }}
         run: |
           echo "⚠️ Forced Recreation requested for: ${{ inputs.tf_target }}"
-          
-          # Auto-detección de archivos .tfvars
           VAR_FILE="${{ steps.env.outputs.environment }}.tfvars"
           EXTRA_ARGS=""
           if [ -f "$VAR_FILE" ]; then
-            echo "--- Utilizando archivo de variables: $VAR_FILE ---"
             EXTRA_ARGS="-var-file=$VAR_FILE"
           fi
-
           terraform destroy -auto-approve $EXTRA_ARGS -target=${{ inputs.tf_target }}
           echo "🕒 Waiting 60 seconds for AWS propagation..."
           sleep 60
@@ -260,47 +253,51 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: |
           set -o pipefail
-          
-          # Auto-detección de archivos .tfvars
           VAR_FILE="${{ steps.env.outputs.environment }}.tfvars"
           EXTRA_ARGS=""
           if [ -f "$VAR_FILE" ]; then
             echo "--- Utilizando archivo de variables: $VAR_FILE ---"
             EXTRA_ARGS="-var-file=$VAR_FILE"
           fi
-
-          # Construir comando con acción y target
           ACTION="${{ inputs.tf_action || 'apply' }}"
           TARGET="${{ inputs.tf_target }}"
           CMD="terraform plan $EXTRA_ARGS -out=tfplan -no-color"
-          
           if [[ "$ACTION" == "destroy" ]]; then
             CMD="$CMD -destroy"
           fi
-          
           if [[ ! -z "$TARGET" ]]; then
             CMD="$CMD -target=$TARGET"
           fi
-
           echo "🚀 Executing: $CMD"
           $CMD 2>&1 | tee plan_output.txt
 
-      - name: Post Plan Comment
+      - name: Post Plan to Step Summary
+        run: |
+          PLAN=$(cat "${{ inputs.stack_path }}/plan_output.txt")
+          {
+            echo "## 📋 Terraform Plan — ${{ steps.env.outputs.environment }} / \`${{ inputs.stack_path }}\`"
+            echo ""
+            echo "\`\`\`hcl"
+            echo "$PLAN"
+            echo "\`\`\`"
+            echo ""
+            if [[ "${{ inputs.plan_only }}" == "false" ]]; then
+              echo "> Revisa el plan. Se abrirá un issue automáticamente — comenta \`approved\` para desplegar."
+            fi
+          } >> $GITHUB_STEP_SUMMARY
+
+      - name: Post Plan Comment (PRs)
         if: github.event_name == 'pull_request'
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
             const plan = fs.readFileSync('${{ inputs.stack_path }}/plan_output.txt', 'utf8');
-            const summary = `### 📋 Terraform Plan Summary (${{ steps.env.outputs.environment }})
-            #### Stack: \`${{ inputs.stack_path }}\`
-            
+            const summary = `### 📋 Terraform Plan — \`${{ inputs.stack_path }}\` (${{ steps.env.outputs.environment }})
             \`\`\`hcl
             ${plan.split('\n').filter(line => line.match(/^  [+-~]/)).join('\n') || 'No changes detected.'}
             \`\`\`
-            
-            🚀 **Aprobación**: Fusiona este PR para desplegar los cambios automáticamente.`;
-            
+            > Fusiona este PR para desplegar los cambios.`;
             github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
@@ -308,19 +305,135 @@ jobs:
               body: summary
             });
 
-      - name: Terraform Apply
+      - name: Upload plan artifact
         if: inputs.plan_only == false && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ inputs.stack_path == '.' && github.run_id || inputs.stack_path }}-${{ github.run_id }}
+          path: ${{ inputs.stack_path }}/tfplan
+          retention-days: 1
+
+# ─────────────────────────────────────────────────────────────────────────────
+# JOB 2: apply — solo corre cuando plan_only == false.
+# La aprobación es el propio workflow_dispatch manual desde la UI de Actions.
+# El reviewer lee el Step Summary del plan run anterior, luego dispara apply.
+# ─────────────────────────────────────────────────────────────────────────────
+  apply:
+    name: "Terraform Apply"
+    needs: plan
+    if: inputs.plan_only == false
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
+      AWS_REGION: "us-east-1"
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: env.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', needs.plan.outputs.project, needs.plan.outputs.env_suffix)] }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Configure Git for Private Modules
+        run: |
+          TOKEN="${{ steps.app-token.outputs.token || github.token }}"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.0"
+          terraform_wrapper: false
+
+      - name: Prepare Variables
+        run: |
+          if [ ! -z '${{ inputs.additional_vars }}' ] && [ '${{ inputs.additional_vars }}' != '{}' ]; then
+            echo '${{ inputs.additional_vars }}' | jq -r 'to_entries | .[] | "TF_VAR_\(.key)=\(.value)"' >> $GITHUB_ENV
+          fi
+          echo "TF_VAR_environment=${{ needs.plan.outputs.environment }}" >> $GITHUB_ENV
+          echo "TF_VAR_aws_region=${{ env.AWS_REGION }}" >> $GITHUB_ENV
+          echo "TF_VAR_project=${{ needs.plan.outputs.project }}" >> $GITHUB_ENV
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | startswith("TF_VAR_")) | "TF_VAR_\(.key | sub("TF_VAR_"; "") | ascii_downcase)=\(.value)"' >> $GITHUB_ENV
+
+      - name: Inject provider and backend
+        if: inputs.use_s3_backend == true
+        run: |
+          if [ "${{ inputs.stack_path }}" == "." ]; then
+            STACK_NAME=$(basename ${{ github.repository }})
+          else
+            STACK_NAME=$(basename "${{ inputs.stack_path }}")
+          fi
+          ENV="${{ needs.plan.outputs.environment }}"
+          BUCKET="${{ needs.plan.outputs.bucket }}"
+          REGION="${{ env.AWS_REGION }}"
+
+          cat > "${{ inputs.stack_path }}/_provider.tf" << EOF
+          terraform {
+            required_version = ">= 1.5.0"
+            required_providers {
+              aws = {
+                source  = "hashicorp/aws"
+                version = ">= 5.0"
+              }
+            }
+            backend "s3" {
+              bucket         = "${BUCKET}"
+              key            = "${ENV}/${STACK_NAME}/terraform.tfstate"
+              region         = "${REGION}"
+              encrypt        = true
+              use_lockfile   = true
+              dynamodb_table = "${BUCKET/states/lock}"
+            }
+          }
+          provider "aws" {
+            region = "${REGION}"
+            default_tags {
+              tags = {
+                Project     = "${{ needs.plan.outputs.project }}"
+                Environment = "${ENV}"
+                ManagedBy   = "remsoft"
+                Stack       = "${STACK_NAME}"
+              }
+            }
+          }
+          EOF
+          terraform fmt "${{ inputs.stack_path }}/_provider.tf" || true
+
+      - name: Terraform Init
+        working-directory: ${{ inputs.stack_path }}
+        run: terraform init
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.stack_path == '.' && github.run_id || inputs.stack_path }}-${{ github.run_id }}
+          path: ${{ inputs.stack_path }}
+
+      - name: Terraform Apply
         working-directory: ${{ inputs.stack_path }}
         run: |
-          if [ ! -f "tfplan" ]; then
-            echo "::error::Archivo tfplan no encontrado en $(pwd)"
-            ls -la
-            exit 1
-          fi
           terraform apply -auto-approve tfplan
-          
-          echo "## ✅ Deployment Successful (${{ inputs.environment }})" >> $GITHUB_STEP_SUMMARY
-          echo "### 🚀 Outputs" >> $GITHUB_STEP_SUMMARY
-          echo '```hcl' >> $GITHUB_STEP_SUMMARY
-          terraform output -no-color >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
+
+          {
+            echo "## ✅ Deployment Successful — ${{ needs.plan.outputs.environment }} / \`${{ inputs.stack_path }}\`"
+            echo "### 🚀 Outputs"
+            echo "\`\`\`hcl"
+            terraform output -no-color
+            echo "\`\`\`"
+          } >> $GITHUB_STEP_SUMMARY
