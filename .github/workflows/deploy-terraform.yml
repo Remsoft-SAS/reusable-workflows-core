@@ -242,11 +242,7 @@ jobs:
         run: |
           find .terraform/modules -path "*/modules/lambda" -type d 2>/dev/null | while read dir; do
             if [ ! -f "$dir/dummy.zip" ]; then
-              python3 -c "
-import zipfile
-with zipfile.ZipFile('$dir/dummy.zip', 'w', zipfile.ZIP_DEFLATED) as z:
-    z.writestr('index.js', 'exports.handler = async () => ({ statusCode: 200 });')
-"
+              python3 -c "import zipfile; z=zipfile.ZipFile('$dir/dummy.zip','w',zipfile.ZIP_DEFLATED); z.writestr('index.js','exports.handler=async()=>({statusCode:200});'); z.close()"
               echo "Created dummy.zip in $dir"
             fi
           done
@@ -450,11 +446,7 @@ with zipfile.ZipFile('$dir/dummy.zip', 'w', zipfile.ZIP_DEFLATED) as z:
         run: |
           find .terraform/modules -path "*/modules/lambda" -type d 2>/dev/null | while read dir; do
             if [ ! -f "$dir/dummy.zip" ]; then
-              python3 -c "
-import zipfile
-with zipfile.ZipFile('$dir/dummy.zip', 'w', zipfile.ZIP_DEFLATED) as z:
-    z.writestr('index.js', 'exports.handler = async () => ({ statusCode: 200 });')
-"
+              python3 -c "import zipfile; z=zipfile.ZipFile('$dir/dummy.zip','w',zipfile.ZIP_DEFLATED); z.writestr('index.js','exports.handler=async()=>({statusCode:200});'); z.close()"
               echo "Created dummy.zip in $dir"
             fi
           done
