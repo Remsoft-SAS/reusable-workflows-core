@@ -336,6 +336,11 @@ jobs:
     env:
       BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
       AWS_REGION: "us-east-1"
+      TF_VAR_database_url: ${{ secrets.TF_VAR_DATABASE_URL }}
+      TF_VAR_encryption_key: ${{ secrets.TF_VAR_ENCRYPTION_KEY }}
+      TF_VAR_whatsapp_access_token: ${{ secrets.TF_VAR_WHATSAPP_ACCESS_TOKEN }}
+      TF_VAR_whatsapp_app_secret: ${{ secrets.TF_VAR_WHATSAPP_APP_SECRET }}
+      TF_VAR_whatsapp_verify_token: ${{ secrets.TF_VAR_WHATSAPP_VERIFY_TOKEN }}
 
     steps:
       - name: Generate GitHub App Token
