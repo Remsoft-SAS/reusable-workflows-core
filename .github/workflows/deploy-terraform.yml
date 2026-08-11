@@ -237,6 +237,16 @@ jobs:
         working-directory: ${{ inputs.stack_path }}
         run: terraform init
 
+      - name: Create dummy.zip for IaC-core lambda modules
+        working-directory: ${{ inputs.stack_path }}
+        run: |
+          find .terraform/modules -path "*/modules/lambda" -type d 2>/dev/null | while read dir; do
+            if [ ! -f "$dir/dummy.zip" ]; then
+              python3 -c "import zipfile; zipfile.ZipFile('$dir/dummy.zip', 'w').close()"
+              echo "Created dummy.zip in $dir"
+            fi
+          done
+
       - name: Terraform Validate
         working-directory: ${{ inputs.stack_path }}
         run: terraform validate
@@ -430,6 +440,16 @@ jobs:
       - name: Terraform Init
         working-directory: ${{ inputs.stack_path }}
         run: terraform init
+
+      - name: Create dummy.zip for IaC-core lambda modules
+        working-directory: ${{ inputs.stack_path }}
+        run: |
+          find .terraform/modules -path "*/modules/lambda" -type d 2>/dev/null | while read dir; do
+            if [ ! -f "$dir/dummy.zip" ]; then
+              python3 -c "import zipfile; zipfile.ZipFile('$dir/dummy.zip', 'w').close()"
+              echo "Created dummy.zip in $dir"
+            fi
+          done
 
       - name: Download plan artifact
         uses: actions/download-artifact@v4
