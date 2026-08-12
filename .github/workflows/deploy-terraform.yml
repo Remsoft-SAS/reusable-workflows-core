@@ -55,6 +55,7 @@ jobs:
   plan:
     name: "Terraform Plan"
     runs-on: ubuntu-latest
+    environment: ${{ (github.base_ref || github.ref_name) == 'main' && 'production' || 'develop' }}
     permissions:
       id-token: write
       contents: read
@@ -339,6 +340,7 @@ jobs:
     needs: plan
     if: inputs.plan_only == false
     runs-on: ubuntu-latest
+    environment: ${{ needs.plan.outputs.environment }}
     permissions:
       id-token: write
       contents: read
