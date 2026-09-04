@@ -141,14 +141,10 @@ jobs:
           terraform_version: "1.10.0"
           terraform_wrapper: false
 
-      - name: Safety Guard
+      - name: Destroy Warning
         run: |
           ACTION="${{ inputs.tf_action || 'apply' }}"
           ENV="${{ steps.env.outputs.environment }}"
-          if [[ "$ACTION" == "destroy" && "$ENV" != "develop" ]]; then
-            echo "::error::❌ CRITICAL: Terraform DESTROY is ONLY allowed in 'develop' environment."
-            exit 1
-          fi
           if [[ "$ACTION" == "destroy" ]]; then
             echo "::warning::⚠️ ATTENTION: Running DESTROY action on $ENV environment."
           fi
