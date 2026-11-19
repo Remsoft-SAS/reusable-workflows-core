@@ -32,7 +32,7 @@ Use this workflow to run Terraform stacks hosted in an infrastructure repository
 | Validations | Format, TFLint, Checkov, init, validate, then plan. |
 | Apply and destroy | Apply a saved plan after the configured GitHub Environment gate. |
 | Pull requests | Plan only. Apply and destroy jobs never run on pull requests. |
-| AWS role variables | Explicit inputs first, then Environment, repository, and organization Actions Variables. |
+| Cloud role selection | The caller resolves role values and passes them through workflow inputs. |
 | Backend and provider | Defined by the infrastructure stack; the workflow does not generate Terraform files. |
 | Resource naming and tags | Defined by the stack and its input variables. The workflow does not infer project conventions. |
 
@@ -132,67 +132,66 @@ Terraform plan files can contain sensitive values and state information. The wor
 
 ## Branch-based environments in the caller
 
-The reusable workflow does not infer an environment from a branch. The caller chooses the target environment and `.tfvars` file. It can also pass the selected role ARN explicitly, or let the reusable resolve a standard role variable using GitHub's variable-scope precedence.
+The reusable workflow does not infer an environment from a branch. The caller chooses the target environment, role ARN, and `.tfvars` file, then passes them to the reusable workflow.
 
-### AWS role variable lookup
+### Resolving role variables in the caller
 
-For AWS, the reusable resolves role ARNs in this order:
+The reusable workflow does not inspect GitHub variable scopes or choose an AWS account. It receives the selected role through `aws_plan_role_to_assume` and `aws_apply_role_to_assume` (or the shared `aws_role_to_assume` input) and uses it. This keeps the reusable independent of environment names such as `develop`, `qa`, and `production`.
 
-| Job | Resolution order |
-|---|---|
-| Plan | `aws_plan_role_to_assume` input → `aws_role_to_assume` input → `AWS_PLAN_ROLE_ARN` Actions Variable → legacy `AWS_ROLE_TO_ASSUME` secret. |
-| Apply | `aws_apply_role_to_assume` input → `aws_role_to_assume` input → `AWS_APPLY_ROLE_ARN` Actions Variable → `AWS_ROLE_ARN` Actions Variable → `AWS_ROLE_AR` compatibility alias → legacy `AWS_ROLE_TO_ASSUME` secret. Prefer the correctly spelled names. |
+The caller can read repository or organization Actions Variables directly in its `with` expressions. GitHub resolves duplicate variable names using **Environment → repository → organization** precedence only in a job that declares a GitHub Environment. A caller job that invokes a reusable workflow cannot declare `environment`, so to use Environment-scoped variables, add a regular resolver job in the caller. That job declares the selected Environment, reads `vars.AWS_PLAN_ROLE_ARN` and `vars.AWS_APPLY_ROLE_ARN`, and exposes the values as outputs. The reusable call then passes those outputs through its role inputs.
 
-When the reusable reads an Actions Variable, GitHub applies its normal scope precedence: **Environment → repository → organization**. If the same variable name exists at multiple scopes, the most specific available scope wins. The caller does not need to pass the ARN when the standard variable is available at the appropriate scope.
+The resolver job is part of the caller and owns branch/event mapping. For PRs, select using `github.base_ref`; for pushes, select using `github.ref`. If the resolver job uses a protected Environment, its reviewers and allowed-branch rules apply to the resolver and may delay the plan. The reusable's own `apply_environment` can continue to protect apply. Environment variables are optional: if the selected Environment does not define a variable, GitHub can provide the repository or organization value of the same name.
 
-The apply job already uses the GitHub Environment named by `apply_environment`, so it can read Environment-scoped variables. The plan job has no Environment by default. To use an Environment-scoped `AWS_PLAN_ROLE_ARN`, pass `plan_environment`; if it is omitted, the reusable can resolve the variable from repository or organization scope instead. Setting `plan_environment` also subjects the plan job to that Environment's branch rules and approval requirements. Use it only when that behavior is intended. For PRs, the caller should select the environment from `github.base_ref`; for pushes, use `github.ref`.
-
-The ARN is an identifier, not a secret. Restrict organization variable access to the repositories that need it. For a read-only PR plan, set `AWS_PLAN_ROLE_ARN` to a role that cannot modify AWS resources; do not use an apply role as the plan fallback.
-
-Example caller when role ARNs are defined with the same names in the `develop` and `production` GitHub Environments. The PR target branch determines the plan environment (`github.base_ref`); a push uses its branch (`github.ref`). The caller passes no role ARN because the reusable resolves `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` from the selected Environment, then falls back to repository or organization scope:
+Example resolver for a caller using the `develop` and `production` Environments:
 
 ```yaml
-name: Infrastructure
-on:
-  pull_request:
-    branches: [develop, main]
-    paths: ["route53/**", "acm/**"]
-  push:
-    branches: [develop, main]
-    paths: ["route53/**", "acm/**"]
-
-permissions:
-  contents: read
-  id-token: write
-
 jobs:
-  route53:
+  resolve_roles:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'pull_request' && (github.base_ref == 'main' && 'production' || 'develop') || (github.ref == 'refs/heads/main' && 'production' || 'develop') }}
+    outputs:
+      plan_role_arn: ${{ steps.roles.outputs.plan_role_arn }}
+      apply_role_arn: ${{ steps.roles.outputs.apply_role_arn }}
+    steps:
+      - id: roles
+        env:
+          PLAN_ROLE_ARN: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          APPLY_ROLE_ARN: ${{ vars.AWS_APPLY_ROLE_ARN || vars.AWS_ROLE_ARN || vars.AWS_ROLE_AR }}
+        run: |
+          [ -n "$PLAN_ROLE_ARN" ] || { echo "::error::AWS_PLAN_ROLE_ARN is not defined at Environment, repository, or organization scope"; exit 1; }
+          echo "plan_role_arn=$PLAN_ROLE_ARN" >> "$GITHUB_OUTPUT"
+          echo "apply_role_arn=$APPLY_ROLE_ARN" >> "$GITHUB_OUTPUT"
+
+  terraform:
+    needs: resolve_roles
     uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/terraform.yml@main
     with:
       cloud_provider: aws
       working_directory: route53
       action: ${{ github.event_name == 'pull_request' && 'plan' || 'apply' }}
-      plan_environment: ${{ github.event_name == 'pull_request' && (github.base_ref == 'main' && 'production' || 'develop') || (github.ref == 'refs/heads/main' && 'production' || 'develop') }}
       apply_environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'develop' }}
       var_file: ${{ ((github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main') && 'production.tfvars' || 'develop.tfvars' }}
       aws_region: us-east-1
+      aws_plan_role_to_assume: ${{ needs.resolve_roles.outputs.plan_role_arn }}
+      aws_apply_role_to_assume: ${{ needs.resolve_roles.outputs.apply_role_arn }}
     secrets: inherit
 
   acm:
-    needs: route53
+    needs: [resolve_roles, terraform]
     uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/terraform.yml@main
     with:
       cloud_provider: aws
       working_directory: acm
       action: ${{ github.event_name == 'pull_request' && 'plan' || 'apply' }}
-      plan_environment: ${{ github.event_name == 'pull_request' && (github.base_ref == 'main' && 'production' || 'develop') || (github.ref == 'refs/heads/main' && 'production' || 'develop') }}
       apply_environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'develop' }}
       var_file: ${{ ((github.event_name == 'pull_request' && github.base_ref == 'main') || github.ref == 'refs/heads/main') && 'production.tfvars' || 'develop.tfvars' }}
       aws_region: us-east-1
+      aws_plan_role_to_assume: ${{ needs.resolve_roles.outputs.plan_role_arn }}
+      aws_apply_role_to_assume: ${{ needs.resolve_roles.outputs.apply_role_arn }}
     secrets: inherit
 ```
 
-Create `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` as Actions Variables in each Environment, using the develop role ARNs in `develop` and production role ARNs in `production`. The same variable names may also be defined at repository or organization scope as fallbacks. Because `plan_environment` attaches the plan job to an Environment, any reviewers and allowed-branch rules on that Environment apply to the plan too. If plans should not wait for Environment protection, omit `plan_environment`, store the role variable at repository/organization scope, and pass a branch-selected role input from the caller instead.
+For repository or organization variables only, the caller can skip the resolver job and pass `${{ vars.AWS_PLAN_ROLE_ARN }}` and `${{ vars.AWS_APPLY_ROLE_ARN }}` directly. The example also accepts `AWS_ROLE_ARN` and the existing `AWS_ROLE_AR` as apply-role fallbacks; use `AWS_APPLY_ROLE_ARN` for new configuration. The ARN is an identifier, not a secret. Restrict organization variable access to repositories that need it. Keep `AWS_PLAN_ROLE_ARN` read-only when it is used for PR plans.
 
 ### Branch-based caller example
 
@@ -224,11 +223,11 @@ jobs:
     secrets: inherit
 ```
 
-The expressions select the matching plan role, apply role, `.tfvars` file, and GitHub Environment for each branch. Store role ARNs as Organization Actions Variables, or omit the role inputs and use the standard `AWS_PLAN_ROLE_ARN` / `AWS_APPLY_ROLE_ARN` variables at the repository or Environment scope. `AWS_REGION` can also be an Actions Variable. If the stack needs Terraform secrets, list their names under `terraform_secret_names` and inherit them as shown. Each push creates a plan, then waits for the selected GitHub Environment approval before applying it.
+The expressions select the matching plan role, apply role, `.tfvars` file, and GitHub Environment for each branch. Store role ARNs as Organization Actions Variables and pass them through the role inputs. `AWS_REGION` can also be an Actions Variable. If the stack needs Terraform secrets, list their names under `terraform_secret_names` and inherit them as shown. Each push creates a plan, then waits for the selected GitHub Environment approval before applying it.
 
-Configure the GitHub Environments `develop` and `production` in repository settings. Add required reviewers to `production`; add reviewers to `develop` too if changes there should wait for approval. This push-only example does not run on PRs. If you add PR plans, use a read-only plan role and either pass it through `aws_plan_role_to_assume` or expose `AWS_PLAN_ROLE_ARN` to the plan job. Do not trust a production write role for arbitrary PR subjects. Branch protection and pull request review rules remain caller/repository settings.
+Configure the GitHub Environments `develop` and `production` in repository settings. Add required reviewers to `production`; add reviewers to `develop` too if changes there should wait for approval. This push-only example does not run on PRs. If you add PR plans, use a read-only plan role and pass it through `aws_plan_role_to_assume`. Do not trust a production write role for arbitrary PR subjects. Branch protection and pull request review rules remain caller/repository settings.
 
-For push-only workflows, each account role can trust its corresponding branch and the GitHub Environment used by apply. If PRs also run plans, do not let a write-capable production role trust arbitrary pull-request subjects. Instead, pass a read-only plan role through `aws_plan_role_to_assume` and the write role through `aws_apply_role_to_assume`; those role ARNs can also live in Organization Actions Variables. Use the same single-job pattern with GCP by changing `cloud_provider`, `gcp_project_id`, and the backend/variable files.
+For push-only workflows, each account role can trust its corresponding branch and the GitHub Environment used by apply. If PRs also run plans, do not let a write-capable production role trust arbitrary pull-request subjects. Instead, pass a read-only plan role through `aws_plan_role_to_assume` and the write role through `aws_apply_role_to_assume`; those role ARNs can also live in Organization Actions Variables. Use the same caller-side selection pattern with GCP, passing its project and Workload Identity Federation configuration to the reusable workflow.
 
 ## Required GitHub permissions and environments
 
@@ -249,7 +248,7 @@ For apply or destroy, create the environment in repository settings, then config
 ### AWS prerequisites
 
 - Create an IAM OIDC provider and roles in the AWS account. Restrict each trust policy to the intended repository, branch, pull-request subject, or protected GitHub Environment.
-- Store role ARNs as Actions Variables. The caller may pass them through role inputs, or the reusable can resolve `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_ROLE_ARN`, or `AWS_ROLE_ARN` using Environment → repository → organization scope precedence.
+- Store role ARNs as Actions Variables. The caller resolves scope and branch/event selection, then passes the role through `aws_plan_role_to_assume`, `aws_apply_role_to_assume`, or the shared `aws_role_to_assume` input.
 - For PR plans, use a plan role with read access to resources and required state/lock permissions, and an apply role with the stack's write permissions. Pass those separately through `aws_plan_role_to_assume` and `aws_apply_role_to_assume`. Do not grant production write permissions to a role trusted by arbitrary pull requests.
 - The old `AWS_ROLE_TO_ASSUME` secret remains as a compatibility fallback.
 - Define the AWS provider and backend in the Terraform stack. Set `aws_region` for the credentials action; provider region configuration remains in Terraform or its variables.
@@ -518,7 +517,6 @@ Use a fine-grained token with the minimum repository access and `Contents: read`
 | `checkov_soft_fail` | boolean | No | `true` | Report findings without failing; set false to block. |
 | `action` | string | No | `plan` | `plan`, `apply`, or `destroy`. Pull requests always plan only. |
 | `apply_environment` | string | Apply/destroy | empty | Protected GitHub Environment name for non-PR apply/destroy. |
-| `plan_environment` | string | No | empty | Optional GitHub Environment used by plan to access Environment-scoped Actions Variables; its protection rules also apply to the plan job. |
 | `var_file` | string | No | empty | `.tfvars` path relative to `working_directory`. |
 | `backend_config_file` | string | No | empty | Backend configuration file passed to `terraform init`. |
 | `terraform_variable_names` | string | No | empty | Newline-separated Actions Variable names; `SOURCE_NAME=variable_name` maps a GitHub variable to a Terraform variable. |
@@ -526,8 +524,8 @@ Use a fine-grained token with the minimum repository access and `Contents: read`
 | `terraform_vars_json` | string | No | `{}` | JSON object of non-secret Terraform variables. |
 | `aws_region` | string | AWS | empty | AWS region for the credentials action. |
 | `aws_role_to_assume` | string | No | empty | Fallback AWS role ARN used for both jobs; `AWS_ROLE_TO_ASSUME` secret remains a compatibility fallback. |
-| `aws_plan_role_to_assume` | string | No | empty | AWS role ARN used by the plan job. Prefer an Organization/Repository Actions Variable. |
-| `aws_apply_role_to_assume` | string | No | empty | AWS role ARN used by the protected apply job. Prefer an Organization/Repository Actions Variable. |
+| `aws_plan_role_to_assume` | string | No | empty | AWS role ARN selected by the caller for the plan job. |
+| `aws_apply_role_to_assume` | string | No | empty | AWS role ARN selected by the caller for the protected apply job. |
 | `gcp_project_id` | string | GCP | empty | GCP project selected for authentication. |
 
 ### Secrets

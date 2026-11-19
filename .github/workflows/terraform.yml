@@ -47,11 +47,6 @@ on:
         type: string
         default: ''
         description: Protected GitHub Environment required for apply or destroy
-      plan_environment:
-        required: false
-        type: string
-        default: ''
-        description: Optional GitHub Environment used by the plan job to resolve environment-scoped Actions Variables
       var_file:
         required: false
         type: string
@@ -91,12 +86,12 @@ on:
         required: false
         type: string
         default: ''
-        description: AWS IAM role ARN used by the plan job; can come from a GitHub Actions Variable
+        description: AWS IAM role ARN selected by the caller for the plan job
       aws_apply_role_to_assume:
         required: false
         type: string
         default: ''
-        description: AWS IAM role ARN used by the protected apply job; can come from a GitHub Actions Variable
+        description: AWS IAM role ARN selected by the caller for the protected apply job
       gcp_project_id:
         required: false
         type: string
@@ -123,7 +118,6 @@ jobs:
   plan:
     name: Terraform ${{ inputs.action }} — Plan
     runs-on: ubuntu-latest
-    environment: ${{ inputs.plan_environment || null }}
     permissions:
       contents: read
       id-token: write
@@ -142,7 +136,7 @@ jobs:
           ACTION: ${{ inputs.action }}
           APPLY_ENVIRONMENT: ${{ inputs.apply_environment }}
           AWS_REGION: ${{ inputs.aws_region }}
-          AWS_PLAN_ROLE_TO_ASSUME: ${{ inputs.aws_plan_role_to_assume || inputs.aws_role_to_assume || vars.AWS_PLAN_ROLE_ARN || secrets.AWS_ROLE_TO_ASSUME }}
+          AWS_PLAN_ROLE_TO_ASSUME: ${{ inputs.aws_plan_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
           GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
@@ -151,7 +145,7 @@ jobs:
           case "$CLOUD_PROVIDER" in
             aws)
               [ -n "$AWS_REGION" ] || { echo "::error::aws_region is required for AWS"; exit 1; }
-              [ -n "$AWS_PLAN_ROLE_TO_ASSUME" ] || { echo "::error::Set aws_plan_role_to_assume, define AWS_PLAN_ROLE_ARN as an Actions Variable, or use the legacy aws_role_to_assume input"; exit 1; }
+              [ -n "$AWS_PLAN_ROLE_TO_ASSUME" ] || { echo "::error::Set aws_plan_role_to_assume or aws_role_to_assume"; exit 1; }
               ;;
             gcp)
               [ -n "$GCP_PROJECT_ID" ] || { echo "::error::gcp_project_id is required for GCP"; exit 1; }
@@ -298,7 +292,7 @@ jobs:
         if: inputs.cloud_provider == 'aws'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ inputs.aws_plan_role_to_assume || inputs.aws_role_to_assume || vars.AWS_PLAN_ROLE_ARN || secrets.AWS_ROLE_TO_ASSUME }}
+          role-to-assume: ${{ inputs.aws_plan_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ inputs.aws_region }}
 
       - name: Authenticate to Google Cloud
@@ -398,10 +392,10 @@ jobs:
       - name: Validate AWS apply role
         if: inputs.cloud_provider == 'aws'
         env:
-          AWS_APPLY_ROLE_TO_ASSUME: ${{ inputs.aws_apply_role_to_assume || inputs.aws_role_to_assume || vars.AWS_APPLY_ROLE_ARN || vars.AWS_ROLE_ARN || vars.AWS_ROLE_AR || secrets.AWS_ROLE_TO_ASSUME }}
+          AWS_APPLY_ROLE_TO_ASSUME: ${{ inputs.aws_apply_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
         run: |
           [ -n "$AWS_APPLY_ROLE_TO_ASSUME" ] || {
-            echo "::error::Set aws_apply_role_to_assume or define AWS_APPLY_ROLE_ARN/AWS_ROLE_ARN as an Actions Variable for apply or destroy"
+            echo "::error::Set aws_apply_role_to_assume or aws_role_to_assume for apply or destroy"
             exit 1
           }
 
@@ -417,7 +411,7 @@ jobs:
         if: inputs.cloud_provider == 'aws'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ inputs.aws_apply_role_to_assume || inputs.aws_role_to_assume || vars.AWS_APPLY_ROLE_ARN || vars.AWS_ROLE_ARN || vars.AWS_ROLE_AR || secrets.AWS_ROLE_TO_ASSUME }}
+          role-to-assume: ${{ inputs.aws_apply_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ inputs.aws_region }}
 
       - name: Authenticate to Google Cloud
