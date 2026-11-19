@@ -1,0 +1,356 @@
+name: Deploy changed components (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      cloud_provider:
+        required: true
+        type: string
+        description: 'Cloud provider: aws or gcp'
+      deployment_target:
+        required: true
+        type: string
+        description: 'Resource type: lambda or s3 for AWS; cloud-run or cloud-storage for GCP'
+      artifact_name:
+        required: true
+        type: string
+        description: Artifact name for one service, or prefix for component artifacts
+      components_directory:
+        required: false
+        type: string
+        default: ''
+        description: 'Optional directory containing one package.json folder per component; empty deploys one service'
+      component_name:
+        required: false
+        type: string
+        default: app
+        description: Resource component name when deploying one service without a components directory
+      resource_name:
+        required: false
+        type: string
+        default: ''
+        description: Exact cloud resource name for a single service; overrides convention-based naming
+      artifact_path:
+        required: false
+        type: string
+        default: artifact
+        description: Directory where the artifact is downloaded; multi-service downloads are nested below it
+      shared_paths:
+        required: false
+        type: string
+        default: ''
+        description: Newline-separated repository paths that trigger deployment of every component
+      base_sha:
+        required: false
+        type: string
+        default: ''
+        description: Optional base commit for manual or custom events; empty means deploy all components
+      project_name:
+        required: false
+        type: string
+        default: ''
+        description: Project identifier used to build each cloud resource name
+      environment:
+        required: false
+        type: string
+        default: ''
+        description: Deployment environment used to build each cloud resource name
+      resource_name_template:
+        required: false
+        type: string
+        default: ''
+        description: 'Optional template with {project}, {component}, and {environment}; defaults vary by cloud'
+      aws_region:
+        required: false
+        type: string
+        default: ''
+        description: AWS region for Lambda or S3 deployments
+      gcp_project_id:
+        required: false
+        type: string
+        default: ''
+        description: GCP project id for Cloud Run or Cloud Storage deployments
+      gcp_region:
+        required: false
+        type: string
+        default: ''
+        description: GCP region for Cloud Run deployments; not needed for Cloud Storage
+    secrets:
+      AWS_ROLE_TO_ASSUME:
+        required: false
+      GCP_WORKLOAD_IDENTITY_PROVIDER:
+        required: false
+      GCP_SERVICE_ACCOUNT:
+        required: false
+    outputs:
+      result:
+        description: Deployment result
+        value: ${{ jobs.deploy.outputs.result }}
+      deployed_components:
+        description: JSON array of deployed component names
+        value: ${{ jobs.detect.outputs.components }}
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      components: ${{ steps.detect.outputs.components }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed components
+        id: detect
+        env:
+          COMPONENTS_DIRECTORY: ${{ inputs.components_directory }}
+          SINGLE_COMPONENT_NAME: ${{ inputs.component_name }}
+          SHARED_PATHS: ${{ inputs.shared_paths }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INPUT_BASE_SHA: ${{ inputs.base_sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+
+          repo_root = pathlib.Path.cwd()
+          component_directory = os.environ["COMPONENTS_DIRECTORY"]
+          if component_directory:
+              component_root = pathlib.Path(component_directory)
+              if not component_root.is_dir():
+                  raise SystemExit(f"Components directory not found in caller repository: {component_root}")
+              components = sorted(path.name for path in component_root.iterdir() if path.is_dir() and (path / "package.json").exists())
+              if not components:
+                  raise SystemExit(f"No component directories with package.json found in {component_root}")
+          else:
+              if not pathlib.Path("package.json").is_file():
+                  raise SystemExit("Single-service mode requires package.json at the repository root")
+              components = [os.environ["SINGLE_COMPONENT_NAME"]]
+
+          event = os.environ["EVENT_NAME"]
+          base = os.environ["PR_BASE_SHA"] if event == "pull_request" else os.environ["EVENT_BEFORE"]
+          base = base or os.environ["INPUT_BASE_SHA"]
+          selected = set(components)
+          reason = "No base commit supplied; deploying all components"
+
+          if base and set(base) != {"0"}:
+              subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], check=True)
+              changed = subprocess.check_output(["git", "diff", "--name-only", f"{base}...HEAD"], text=True).splitlines()
+              component_prefix = component_directory.strip("/") + "/" if component_directory else ""
+              shared_prefixes = [line.strip().strip("/") for line in os.environ["SHARED_PATHS"].splitlines() if line.strip()]
+              deploy_all = any(path == prefix or path.startswith(prefix + "/") for path in changed for prefix in shared_prefixes)
+              if deploy_all:
+                  reason = "Shared path changed; deploying all components"
+              else:
+                  if component_directory:
+                      selected = {
+                          name for name in components
+                          if any(path.startswith(f"{component_prefix}{name}/") for path in changed)
+                      }
+                  else:
+                      selected = components if changed else []
+                  reason = "Deploying components with changed paths"
+
+          result = sorted(selected)
+          print(f"{reason}: {', '.join(result) if result else 'none'}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"components={json.dumps(result)}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Component change detection\n\n")
+              summary.write(f"{reason}.\n\n")
+              summary.write(f"Components: {', '.join(result) if result else 'none'}\n")
+          PY
+
+  deploy:
+    needs: detect
+    if: needs.detect.outputs.components != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(needs.detect.outputs.components) }}
+    outputs:
+      result: ${{ steps.summary.outputs.result }}
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.components_directory != '' && format('{0}-{1}', inputs.artifact_name, matrix.component) || inputs.artifact_name }}
+          path: ${{ inputs.components_directory != '' && format('{0}/{1}/{2}', inputs.artifact_path, inputs.components_directory, matrix.component) || inputs.artifact_path }}
+
+      - name: Validate cloud configuration
+        env:
+          CLOUD_PROVIDER: ${{ inputs.cloud_provider }}
+          AWS_REGION: ${{ inputs.aws_region }}
+          AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
+          GCP_REGION: ${{ inputs.gcp_region }}
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          PROJECT_NAME: ${{ inputs.project_name }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+          COMPONENT: ${{ matrix.component }}
+          COMPONENTS_DIRECTORY: ${{ inputs.components_directory }}
+          ARTIFACT_PATH: ${{ inputs.artifact_path }}
+          COMPONENT_NAME: ${{ inputs.component_name }}
+          RESOURCE_NAME_OVERRIDE: ${{ inputs.resource_name }}
+        run: |
+          case "$CLOUD_PROVIDER" in
+            aws)
+              case "$DEPLOYMENT_TARGET" in lambda|s3) ;; *) echo "::error::AWS deployment_target must be lambda or s3"; exit 1 ;; esac
+              [ -n "$ENVIRONMENT" ] || { echo "::error::environment is required"; exit 1; }
+              if [ -n "$RESOURCE_NAME_OVERRIDE" ] && [ -n "$COMPONENTS_DIRECTORY" ]; then echo "::error::resource_name can only be used in single-service mode"; exit 1; fi
+              [ -n "$AWS_REGION" ] || { echo "::error::aws_region is required for AWS"; exit 1; }
+              [ -n "$AWS_ROLE_TO_ASSUME" ] || { echo "::error::AWS_ROLE_TO_ASSUME secret is required for AWS"; exit 1; }
+              ;;
+            gcp)
+              case "$DEPLOYMENT_TARGET" in cloud-run|cloud-storage) ;; *) echo "::error::GCP deployment_target must be cloud-run or cloud-storage"; exit 1 ;; esac
+              [ -n "$ENVIRONMENT" ] || { echo "::error::environment is required"; exit 1; }
+              if [ -n "$RESOURCE_NAME_OVERRIDE" ] && [ -n "$COMPONENTS_DIRECTORY" ]; then echo "::error::resource_name can only be used in single-service mode"; exit 1; fi
+              [ -n "$GCP_PROJECT_ID" ] || { echo "::error::gcp_project_id is required for GCP"; exit 1; }
+              if [ "$DEPLOYMENT_TARGET" = cloud-run ]; then [ -n "$GCP_REGION" ] || { echo "::error::gcp_region is required for Cloud Run"; exit 1; }; fi
+              [ -n "$GCP_WIF_PROVIDER" ] || { echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER secret is required for GCP"; exit 1; }
+              [ -n "$GCP_SERVICE_ACCOUNT" ] || { echo "::error::GCP_SERVICE_ACCOUNT secret is required for GCP"; exit 1; }
+              ;;
+            *) echo "::error::cloud_provider must be aws or gcp"; exit 1 ;;
+          esac
+          SOURCE_DIRECTORY="$ARTIFACT_PATH"
+          if [ -n "$COMPONENTS_DIRECTORY" ]; then SOURCE_DIRECTORY="$ARTIFACT_PATH/$COMPONENTS_DIRECTORY/$COMPONENT"; fi
+          if [ ! -d "$SOURCE_DIRECTORY" ]; then
+            echo "::error::Component artifact directory is missing"
+            exit 1
+          fi
+
+      - name: Configure AWS credentials
+        if: inputs.cloud_provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Authenticate to Google Cloud
+        if: inputs.cloud_provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        if: inputs.cloud_provider == 'gcp'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ inputs.gcp_project_id }}
+
+      - name: Deploy component
+        id: deploy_component
+        env:
+          CLOUD_PROVIDER: ${{ inputs.cloud_provider }}
+          COMPONENT: ${{ matrix.component }}
+          SINGLE_COMPONENT_NAME: ${{ inputs.component_name }}
+          PROJECT_NAME: ${{ inputs.project_name }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          NAME_TEMPLATE: ${{ inputs.resource_name_template }}
+          DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+          RESOURCE_NAME_OVERRIDE: ${{ inputs.resource_name }}
+          COMPONENTS_DIRECTORY: ${{ inputs.components_directory }}
+          ARTIFACT_PATH: ${{ inputs.artifact_path }}
+          GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
+          GCP_REGION: ${{ inputs.gcp_region }}
+          AWS_REGION: ${{ inputs.aws_region }}
+        run: |
+          RESOURCE_COMPONENT="$COMPONENT"
+          if [ -z "$COMPONENTS_DIRECTORY" ]; then RESOURCE_COMPONENT="$SINGLE_COMPONENT_NAME"; fi
+          export RESOURCE_COMPONENT
+          RESOURCE_NAME=$(python3 - <<'PY'
+          import os
+          import re
+
+          cloud = os.environ["CLOUD_PROVIDER"]
+          target = os.environ["DEPLOYMENT_TARGET"]
+          template = os.environ["NAME_TEMPLATE"]
+          project = os.environ["PROJECT_NAME"]
+          name = os.environ["RESOURCE_NAME_OVERRIDE"]
+          exact_name = bool(name)
+          if not name:
+              if not template:
+                  if cloud == "aws" and target == "lambda":
+                      template = "{project}_{component}-{environment}" if project else "{component}-{environment}"
+                  else:
+                      template = "{project}-{component}-{environment}" if project else "{component}-{environment}"
+              name = template.format(project=project, component=os.environ["RESOURCE_COMPONENT"], environment=os.environ["ENVIRONMENT"])
+          if cloud == "aws" and target == "s3":
+              if not exact_name:
+                  name = name.lower().replace("_", "-")
+              if len(name) < 3 or len(name) > 63 or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*[a-z0-9]", name) or ".." in name:
+                  raise SystemExit(f"Invalid S3 bucket name: {name}")
+          elif cloud == "gcp" and target == "cloud-storage":
+              if not exact_name:
+                  name = name.lower().replace("_", "-")
+              if len(name) < 3 or len(name) > 63 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z0-9]", name):
+                  raise SystemExit(f"Invalid Cloud Storage bucket name: {name}")
+          elif cloud == "gcp":
+              name = name.lower().replace("_", "-")
+              if len(name) > 63 or not re.fullmatch(r"[a-z]([-a-z0-9]*[a-z0-9])?", name):
+                  raise SystemExit(f"Invalid Cloud Run service name: {name}")
+          elif cloud == "aws" and target == "lambda" and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+              raise SystemExit(f"Invalid AWS Lambda function name: {name}")
+          print(name)
+          PY
+          )
+          SOURCE="$ARTIFACT_PATH"
+          if [ -n "$COMPONENTS_DIRECTORY" ]; then SOURCE="$ARTIFACT_PATH/$COMPONENTS_DIRECTORY/$COMPONENT"; fi
+          if [ "$CLOUD_PROVIDER" = aws ] && [ "$DEPLOYMENT_TARGET" = lambda ]; then
+            ZIP_FILE="$RUNNER_TEMP/${COMPONENT}.zip"
+            (cd "$SOURCE" && zip -qr "$ZIP_FILE" .)
+            aws lambda update-function-code \
+              --function-name "$RESOURCE_NAME" \
+              --zip-file "fileb://$ZIP_FILE" \
+              --region "$AWS_REGION"
+          elif [ "$CLOUD_PROVIDER" = aws ] && [ "$DEPLOYMENT_TARGET" = s3 ]; then
+            aws s3 sync "$SOURCE/" "s3://$RESOURCE_NAME/" --delete --region "$AWS_REGION"
+          elif [ "$CLOUD_PROVIDER" = gcp ] && [ "$DEPLOYMENT_TARGET" = cloud-run ]; then
+            gcloud run deploy "$RESOURCE_NAME" \
+              --source "$SOURCE" \
+              --project "$GCP_PROJECT_ID" \
+              --region "$GCP_REGION" \
+              --quiet
+          elif [ "$CLOUD_PROVIDER" = gcp ] && [ "$DEPLOYMENT_TARGET" = cloud-storage ]; then
+            gcloud storage rsync --recursive --delete-unmatched-destination-objects \
+              "$SOURCE" "gs://$RESOURCE_NAME"
+          fi
+          echo "resource_name=$RESOURCE_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Deployment summary
+        id: summary
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          COMPONENT: ${{ matrix.component }}
+          RESOURCE_NAME: ${{ steps.deploy_component.outputs.resource_name }}
+        run: |
+          echo "result=$JOB_RESULT" >> "$GITHUB_OUTPUT"
+          if [ "$JOB_RESULT" = success ]; then STATUS='✅ Deployed'; else STATUS='❌ Failed'; fi
+          {
+            echo "# Deployment — $STATUS"
+            echo
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Cloud | `${{ inputs.cloud_provider }}` |"
+            echo "| Target | `${{ inputs.deployment_target }}` |"
+            echo "| Component | `$COMPONENT` |"
+            echo "| Resource | `$RESOURCE_NAME` |"
+            echo "| Artifact | `${{ inputs.artifact_name }}` |"
+            echo "| Commit | `${{ github.sha }}` |"
+            if [ "$JOB_RESULT" != success ]; then echo; echo "Deployment failed. Open the failed step for details."; fi
+          } >> "$GITHUB_STEP_SUMMARY"

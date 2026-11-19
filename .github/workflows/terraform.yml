@@ -1,0 +1,559 @@
+name: Terraform Infrastructure (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      cloud_provider:
+        required: true
+        type: string
+        description: 'Cloud credentials to configure: aws or gcp'
+      working_directory:
+        required: false
+        type: string
+        default: .
+        description: Directory containing the Terraform root module
+      terraform_version:
+        required: false
+        type: string
+        default: 1.10.0
+        description: Terraform CLI version
+      run_tflint:
+        required: false
+        type: boolean
+        default: true
+        description: Run TFLint as a blocking static analysis check
+      tflint_version:
+        required: false
+        type: string
+        default: v0.54.0
+        description: TFLint CLI version
+      run_checkov:
+        required: false
+        type: boolean
+        default: true
+        description: Scan Terraform configuration for common security and compliance issues
+      checkov_soft_fail:
+        required: false
+        type: boolean
+        default: true
+        description: Report Checkov findings without failing the workflow
+      action:
+        required: false
+        type: string
+        default: plan
+        description: 'Terraform operation: plan, apply, or destroy'
+      apply_environment:
+        required: false
+        type: string
+        default: ''
+        description: Protected GitHub Environment required for apply or destroy
+      var_file:
+        required: false
+        type: string
+        default: ''
+        description: Optional .tfvars file relative to working_directory
+      backend_config_file:
+        required: false
+        type: string
+        default: ''
+        description: Optional backend configuration file passed to terraform init
+      terraform_secret_names:
+        required: false
+        type: string
+        default: ''
+        description: Newline-separated secret names inherited from the caller; NAME=variable_name maps to a different Terraform variable
+      terraform_variable_names:
+        required: false
+        type: string
+        default: ''
+        description: Newline-separated GitHub Actions variable names; NAME=variable_name maps to a Terraform variable
+      terraform_vars_json:
+        required: false
+        type: string
+        default: '{}'
+        description: JSON object mapped to TF_VAR values; keep secrets out of this input
+      aws_region:
+        required: false
+        type: string
+        default: ''
+        description: AWS region used for authentication
+      aws_role_to_assume:
+        required: false
+        type: string
+        default: ''
+        description: Fallback AWS IAM role ARN used for both plan and apply
+      aws_plan_role_to_assume:
+        required: false
+        type: string
+        default: ''
+        description: AWS IAM role ARN used by the plan job; can come from a GitHub Actions Variable
+      aws_apply_role_to_assume:
+        required: false
+        type: string
+        default: ''
+        description: AWS IAM role ARN used by the protected apply job; can come from a GitHub Actions Variable
+      gcp_project_id:
+        required: false
+        type: string
+        default: ''
+        description: GCP project selected for authentication
+    secrets:
+      AWS_ROLE_TO_ASSUME:
+        required: false
+      GCP_WORKLOAD_IDENTITY_PROVIDER:
+        required: false
+      GCP_SERVICE_ACCOUNT:
+        required: false
+      MODULES_TOKEN:
+        required: false
+    outputs:
+      result:
+        description: Terraform plan job result
+        value: ${{ jobs.plan.outputs.result }}
+      action:
+        description: Terraform operation requested by the caller
+        value: ${{ inputs.action }}
+
+jobs:
+  plan:
+    name: Terraform ${{ inputs.action }} — Plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      result: ${{ steps.summary.outputs.result }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ github.token }}
+          persist-credentials: false
+
+      - name: Validate workflow configuration
+        env:
+          CLOUD_PROVIDER: ${{ inputs.cloud_provider }}
+          ACTION: ${{ inputs.action }}
+          APPLY_ENVIRONMENT: ${{ inputs.apply_environment }}
+          AWS_REGION: ${{ inputs.aws_region }}
+          AWS_PLAN_ROLE_TO_ASSUME: ${{ inputs.aws_plan_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
+          AWS_APPLY_ROLE_TO_ASSUME: ${{ inputs.aws_apply_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
+          GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+        run: |
+          case "$CLOUD_PROVIDER" in
+            aws)
+              [ -n "$AWS_REGION" ] || { echo "::error::aws_region is required for AWS"; exit 1; }
+              [ -n "$AWS_PLAN_ROLE_TO_ASSUME" ] || { echo "::error::Set aws_plan_role_to_assume or aws_role_to_assume"; exit 1; }
+              if [ "$ACTION" != plan ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -z "$AWS_APPLY_ROLE_TO_ASSUME" ]; then
+                echo "::error::Set aws_apply_role_to_assume for apply or destroy"
+                exit 1
+              fi
+              ;;
+            gcp)
+              [ -n "$GCP_PROJECT_ID" ] || { echo "::error::gcp_project_id is required for GCP"; exit 1; }
+              [ -n "$GCP_WIF_PROVIDER" ] || { echo "::error::GCP_WORKLOAD_IDENTITY_PROVIDER secret is required"; exit 1; }
+              [ -n "$GCP_SERVICE_ACCOUNT" ] || { echo "::error::GCP_SERVICE_ACCOUNT secret is required"; exit 1; }
+              ;;
+            *) echo "::error::cloud_provider must be aws or gcp"; exit 1 ;;
+          esac
+          case "$ACTION" in plan|apply|destroy) ;; *) echo "::error::action must be plan, apply, or destroy"; exit 1 ;; esac
+          if [ "$ACTION" != plan ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -z "$APPLY_ENVIRONMENT" ]; then
+            echo "::error::apply_environment is required for apply or destroy and should have required reviewers configured"
+            exit 1
+          fi
+          [ -d "$WORKING_DIRECTORY" ] || { echo "::error::Terraform directory not found: $WORKING_DIRECTORY"; exit 1; }
+          find "$WORKING_DIRECTORY" -maxdepth 1 -type f \( -name '*.tf' -o -name '*.tf.json' \) -print -quit | grep -q . || {
+            echo "::error::No Terraform configuration (*.tf or *.tf.json) found in $WORKING_DIRECTORY"
+            exit 1
+          }
+
+      - name: Configure access to private Terraform modules
+        env:
+          MODULES_TOKEN: ${{ secrets.MODULES_TOKEN }}
+        run: |
+          if [ -n "$MODULES_TOKEN" ]; then
+            git config --global url."https://x-access-token:${MODULES_TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Configure Terraform variables
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          TERRAFORM_VARS_JSON: ${{ inputs.terraform_vars_json }}
+          TERRAFORM_SECRET_NAMES: ${{ inputs.terraform_secret_names }}
+          TERRAFORM_VARIABLE_NAMES: ${{ inputs.terraform_variable_names }}
+          CALLER_VARIABLES_JSON: ${{ toJSON(vars) }}
+          INHERITED_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import uuid
+
+          def load_map(name):
+              raw = os.environ.get(name, "") or "{}"
+              try:
+                  value = json.loads(raw)
+              except json.JSONDecodeError as error:
+                  raise SystemExit(f"{name} must be valid JSON: {error}")
+              if not isinstance(value, dict):
+                  raise SystemExit(f"{name} must be a JSON object")
+              return value
+
+          values = load_map("TERRAFORM_VARS_JSON")
+          caller_variables = load_map("CALLER_VARIABLES_JSON")
+          inherited_secrets = load_map("INHERITED_SECRETS_JSON")
+          selected_variables = {}
+          for entry in os.environ.get("TERRAFORM_VARIABLE_NAMES", "").splitlines():
+              entry = entry.strip()
+              if not entry or entry.startswith("#"):
+                  continue
+              if "=" in entry:
+                  source_name, variable_name = (part.strip() for part in entry.split("=", 1))
+              else:
+                  source_name = entry
+                  variable_name = entry.lower()
+              if source_name not in caller_variables:
+                  raise SystemExit(f"Caller GitHub variable was not found: {source_name}")
+              if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable_name):
+                  raise SystemExit(f"Invalid Terraform variable name in terraform_variable_names: {variable_name!r}")
+              if variable_name in selected_variables:
+                  raise SystemExit(f"Terraform variable is mapped more than once: {variable_name}")
+              selected_variables[variable_name] = caller_variables[source_name]
+          values.update(selected_variables)
+          secret_variables = {}
+          for entry in os.environ.get("TERRAFORM_SECRET_NAMES", "").splitlines():
+              entry = entry.strip()
+              if not entry or entry.startswith("#"):
+                  continue
+              if "=" in entry:
+                  secret_name, variable_name = (part.strip() for part in entry.split("=", 1))
+              else:
+                  secret_name = entry
+                  variable_name = entry.lower()
+              if secret_name not in inherited_secrets:
+                  raise SystemExit(f"Caller did not pass the requested secret: {secret_name}")
+              if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable_name):
+                  raise SystemExit(f"Invalid Terraform variable name in terraform_secret_names: {variable_name!r}")
+              if variable_name in secret_variables:
+                  raise SystemExit(f"Terraform variable secret is defined more than once: {variable_name}")
+              secret_variables[variable_name] = inherited_secrets[secret_name]
+          values.update(secret_variables)
+          seen = set()
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              for key, value in values.items():
+                  if not isinstance(key, str):
+                      raise SystemExit(f"Invalid Terraform variable name: {key!r}")
+                  env_name = key if key.startswith("TF_VAR_") else f"TF_VAR_{key}"
+                  variable_name = env_name.removeprefix("TF_VAR_")
+                  if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable_name):
+                      raise SystemExit(f"Invalid Terraform variable name: {key!r}")
+                  if env_name in seen:
+                      raise SystemExit(f"Terraform variable supplied more than once: {variable_name}")
+                  seen.add(env_name)
+                  encoded = json.dumps(value, separators=(",", ":"))
+                  delimiter = f"TF_VAR_{uuid.uuid4().hex}"
+                  while delimiter in encoded:
+                      delimiter = f"TF_VAR_{uuid.uuid4().hex}"
+                  env_file.write(f"{env_name}<<{delimiter}\n{encoded}\n{delimiter}\n")
+          PY
+
+      - name: Terraform format check
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform fmt -check -recursive
+
+      - name: Set up TFLint
+        if: inputs.run_tflint
+        uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: ${{ inputs.tflint_version }}
+
+      - name: Run TFLint
+        if: inputs.run_tflint
+        working-directory: ${{ inputs.working_directory }}
+        run: |
+          tflint --init
+          tflint --recursive
+
+      - name: Run Checkov
+        if: inputs.run_checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ inputs.working_directory }}
+          framework: terraform
+          soft_fail: ${{ inputs.checkov_soft_fail }}
+          output_format: cli
+
+      - name: Configure AWS credentials
+        if: inputs.cloud_provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.aws_plan_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Authenticate to Google Cloud
+        if: inputs.cloud_provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        if: inputs.cloud_provider == 'gcp'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ inputs.gcp_project_id }}
+
+      - name: Terraform init
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          BACKEND_CONFIG_FILE: ${{ inputs.backend_config_file }}
+        run: |
+          INIT_ARGS=(-input=false -no-color)
+          if [ -n "$BACKEND_CONFIG_FILE" ]; then
+            [ -f "$BACKEND_CONFIG_FILE" ] || { echo "::error::Backend config file not found: $BACKEND_CONFIG_FILE"; exit 1; }
+            INIT_ARGS+=("-backend-config=$BACKEND_CONFIG_FILE")
+          fi
+          terraform init "${INIT_ARGS[@]}"
+
+      - name: Terraform validate
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform validate -no-color
+
+      - name: Terraform plan
+        id: terraform_plan
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          ACTION: ${{ inputs.action }}
+          VAR_FILE: ${{ inputs.var_file }}
+        run: |
+          PLAN_ARGS=(-input=false -no-color -out=tfplan)
+          if [ -n "$VAR_FILE" ]; then
+            [ -f "$VAR_FILE" ] || { echo "::error::Variable file not found: $VAR_FILE"; exit 1; }
+            PLAN_ARGS+=("-var-file=$VAR_FILE")
+          fi
+          if [ "$ACTION" = destroy ]; then PLAN_ARGS+=(-destroy); fi
+          terraform plan "${PLAN_ARGS[@]}"
+
+      - name: Upload plan for protected apply
+        if: inputs.action != 'plan' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ inputs.working_directory }}/tfplan
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Plan summary
+        id: summary
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          ACTION: ${{ inputs.action }}
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+          APPLY_ENVIRONMENT: ${{ inputs.apply_environment }}
+        run: |
+          echo "result=$JOB_RESULT" >> "$GITHUB_OUTPUT"
+          if [ "$JOB_RESULT" = success ]; then STATUS='✅ Plan ready'; else STATUS='❌ Plan failed'; fi
+          {
+            echo "# Terraform — $STATUS"
+            echo
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Operation | `$ACTION` |"
+            echo "| Stack | `$WORKING_DIRECTORY` |"
+            if [ "$ACTION" != plan ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+              echo "| Apply gate | GitHub Environment `$APPLY_ENVIRONMENT` |"
+              echo "| Plan artifact | `terraform-plan-${{ github.run_id }}-${{ github.run_attempt }}` |"
+            fi
+            if [ "$JOB_RESULT" != success ]; then echo; echo "Open the failed workflow step to see the Terraform error."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: Terraform ${{ inputs.action }} — Apply
+    needs: plan
+    if: inputs.action != 'plan' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.apply_environment }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ github.token }}
+          persist-credentials: false
+
+      - name: Configure access to private Terraform modules
+        env:
+          MODULES_TOKEN: ${{ secrets.MODULES_TOKEN }}
+        run: |
+          if [ -n "$MODULES_TOKEN" ]; then
+            git config --global url."https://x-access-token:${MODULES_TOKEN}@github.com/".insteadOf "https://github.com/"
+          fi
+
+      - name: Configure AWS credentials
+        if: inputs.cloud_provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.aws_apply_role_to_assume || inputs.aws_role_to_assume || secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Authenticate to Google Cloud
+        if: inputs.cloud_provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Google Cloud CLI
+        if: inputs.cloud_provider == 'gcp'
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ inputs.gcp_project_id }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform_version }}
+          terraform_wrapper: false
+
+      - name: Configure Terraform variables
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          TERRAFORM_VARS_JSON: ${{ inputs.terraform_vars_json }}
+          TERRAFORM_SECRET_NAMES: ${{ inputs.terraform_secret_names }}
+          TERRAFORM_VARIABLE_NAMES: ${{ inputs.terraform_variable_names }}
+          CALLER_VARIABLES_JSON: ${{ toJSON(vars) }}
+          INHERITED_SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import uuid
+
+          def load_map(name):
+              raw = os.environ.get(name, "") or "{}"
+              try:
+                  value = json.loads(raw)
+              except json.JSONDecodeError as error:
+                  raise SystemExit(f"{name} must be valid JSON: {error}")
+              if not isinstance(value, dict):
+                  raise SystemExit(f"{name} must be a JSON object")
+              return value
+
+          values = load_map("TERRAFORM_VARS_JSON")
+          caller_variables = load_map("CALLER_VARIABLES_JSON")
+          inherited_secrets = load_map("INHERITED_SECRETS_JSON")
+          selected_variables = {}
+          for entry in os.environ.get("TERRAFORM_VARIABLE_NAMES", "").splitlines():
+              entry = entry.strip()
+              if not entry or entry.startswith("#"):
+                  continue
+              if "=" in entry:
+                  source_name, variable_name = (part.strip() for part in entry.split("=", 1))
+              else:
+                  source_name = entry
+                  variable_name = entry.lower()
+              if source_name not in caller_variables:
+                  raise SystemExit(f"Caller GitHub variable was not found: {source_name}")
+              if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable_name):
+                  raise SystemExit(f"Invalid Terraform variable name in terraform_variable_names: {variable_name!r}")
+              if variable_name in selected_variables:
+                  raise SystemExit(f"Terraform variable is mapped more than once: {variable_name}")
+              selected_variables[variable_name] = caller_variables[source_name]
+          values.update(selected_variables)
+          secret_variables = {}
+          for entry in os.environ.get("TERRAFORM_SECRET_NAMES", "").splitlines():
+              entry = entry.strip()
+              if not entry or entry.startswith("#"):
+                  continue
+              if "=" in entry:
+                  secret_name, variable_name = (part.strip() for part in entry.split("=", 1))
+              else:
+                  secret_name = entry
+                  variable_name = entry.lower()
+              if secret_name not in inherited_secrets:
+                  raise SystemExit(f"Caller did not pass the requested secret: {secret_name}")
+              if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable_name):
+                  raise SystemExit(f"Invalid Terraform variable name in terraform_secret_names: {variable_name!r}")
+              if variable_name in secret_variables:
+                  raise SystemExit(f"Terraform variable secret is defined more than once: {variable_name}")
+              secret_variables[variable_name] = inherited_secrets[secret_name]
+          values.update(secret_variables)
+          seen = set()
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              for key, value in values.items():
+                  if not isinstance(key, str):
+                      raise SystemExit(f"Invalid Terraform variable name: {key!r}")
+                  env_name = key if key.startswith("TF_VAR_") else f"TF_VAR_{key}"
+                  variable_name = env_name.removeprefix("TF_VAR_")
+                  if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable_name):
+                      raise SystemExit(f"Invalid Terraform variable name: {key!r}")
+                  if env_name in seen:
+                      raise SystemExit(f"Terraform variable supplied more than once: {variable_name}")
+                  seen.add(env_name)
+                  encoded = json.dumps(value, separators=(",", ":"))
+                  delimiter = f"TF_VAR_{uuid.uuid4().hex}"
+                  while delimiter in encoded:
+                      delimiter = f"TF_VAR_{uuid.uuid4().hex}"
+                  env_file.write(f"{env_name}<<{delimiter}\n{encoded}\n{delimiter}\n")
+          PY
+
+      - name: Terraform init
+        working-directory: ${{ inputs.working_directory }}
+        env:
+          BACKEND_CONFIG_FILE: ${{ inputs.backend_config_file }}
+        run: |
+          INIT_ARGS=(-input=false -no-color)
+          if [ -n "$BACKEND_CONFIG_FILE" ]; then
+            [ -f "$BACKEND_CONFIG_FILE" ] || { echo "::error::Backend config file not found: $BACKEND_CONFIG_FILE"; exit 1; }
+            INIT_ARGS+=("-backend-config=$BACKEND_CONFIG_FILE")
+          fi
+          terraform init "${INIT_ARGS[@]}"
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ inputs.working_directory }}
+
+      - name: Terraform apply
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Terraform outputs
+        working-directory: ${{ inputs.working_directory }}
+        run: terraform output -no-color
+
+      - name: Apply summary
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          ACTION: ${{ inputs.action }}
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+        run: |
+          if [ "$JOB_RESULT" = success ]; then STATUS='✅ Complete'; else STATUS='❌ Failed'; fi
+          {
+            echo "# Terraform $ACTION — $STATUS"
+            echo
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Stack | `$WORKING_DIRECTORY` |"
+            if [ "$JOB_RESULT" = success ]; then
+              echo "| Outputs | See the Terraform outputs in the apply logs. |"
+            else
+              echo "| Error | Open the failed workflow step for details. |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
