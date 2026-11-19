@@ -10,6 +10,7 @@ Use this workflow to run Terraform stacks hosted in an infrastructure repository
 - [Responsibilities and repository layout](#responsibilities-and-repository-layout)
 - [Execution flow](#execution-flow)
 - [Plan, apply, and destroy](#plan-apply-and-destroy)
+- [Manual runs from the caller](#manual-runs-from-the-caller)
 - [Branch-based environments in the caller](#branch-based-environments-in-the-caller)
 - [Required GitHub permissions and environments](#required-github-permissions-and-environments)
 - [AWS setup and example](#aws-setup-and-example)
@@ -123,6 +124,32 @@ For non-pull-request events, Terraform creates a destroy plan. The same protecte
 ### Pull request behavior
 
 Pull requests always stop after plan. The apply job condition excludes `pull_request` events, even if the caller sets `action: apply` or `action: destroy`. Prefer setting `action: plan` explicitly in pull request workflows so the intent is clear.
+
+## Manual runs from the caller
+
+The reusable workflow is triggered with `workflow_call`; add `workflow_dispatch` to the caller workflow to run it from GitHub Actions. GitHub's **Run workflow** form provides a branch selector. Select `develop`, `qa`, or `main` there; the caller maps that branch to its environment and passes the selected role ARN. The reusable workflow does not choose a branch or environment.
+
+Use a choice input to let an operator select `plan` or `apply`:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      terraform_action:
+        description: Terraform operation
+        required: true
+        type: choice
+        options: [plan, apply]
+        default: plan
+```
+
+In the reusable call, pass `action: ${{ inputs.terraform_action }}` and choose the environment and variable file from `github.ref`. For a workflow that also runs on pull requests and pushes, use an expression such as:
+
+```yaml
+action: ${{ github.event_name == 'pull_request' && 'plan' || github.event_name == 'workflow_dispatch' && inputs.terraform_action || 'apply' }}
+```
+
+This makes pull requests plan-only, lets a manual run choose plan or apply, and keeps push behavior explicit. A manually requested apply still uses `apply_environment` and its approval rules. The workflow file must exist on the repository's default branch for the **Run workflow** button to appear; the branch selector chooses which branch's workflow and Terraform code to run.
 
 ### Saved plan considerations
 
