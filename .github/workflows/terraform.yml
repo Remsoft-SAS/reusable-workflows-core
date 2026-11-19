@@ -536,11 +536,65 @@ jobs:
 
       - name: Terraform apply
         working-directory: ${{ inputs.working_directory }}
-        run: terraform apply -input=false -auto-approve tfplan
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          import sys
 
-      - name: Terraform outputs
+          process = subprocess.Popen(
+              ["terraform", "apply", "-input=false", "-auto-approve", "tfplan"],
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+              text=True,
+              bufsize=1,
+          )
+
+          output_section = False
+          suppressed_lines = []
+          for line in process.stdout:
+              if not output_section and line.rstrip("\r\n") == "Outputs:":
+                  output_section = True
+                  continue
+              if output_section:
+                  suppressed_lines.append(line)
+              else:
+                  print(line, end="", flush=True)
+
+          exit_code = process.wait()
+          if exit_code != 0:
+              for line in suppressed_lines:
+                  print(line, end="")
+          sys.exit(exit_code)
+          PY
+
+      - name: Render Terraform outputs for summary
+        if: inputs.action != 'destroy'
         working-directory: ${{ inputs.working_directory }}
-        run: terraform output -no-color
+        run: |
+          terraform output -json > "$RUNNER_TEMP/terraform-outputs.json"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          output_path = Path(os.environ["RUNNER_TEMP"]) / "terraform-outputs.json"
+          summary_path = Path(os.environ["RUNNER_TEMP"]) / "terraform-outputs.md"
+          outputs = json.loads(output_path.read_text(encoding="utf-8"))
+
+          lines = ["## Terraform outputs", ""]
+          if not outputs:
+              lines.append("This stack defines no outputs.")
+          else:
+              for name, output in sorted(outputs.items()):
+                  lines.extend([f"### `{name}`", "", "```json"])
+                  if output.get("sensitive", False):
+                      lines.append('"[redacted: sensitive output]"')
+                  else:
+                      lines.append(json.dumps(output.get("value"), indent=2, ensure_ascii=False))
+                  lines.extend(["```", ""])
+
+          summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
 
       - name: Apply summary
         if: always()
@@ -548,6 +602,7 @@ jobs:
           JOB_RESULT: ${{ job.status }}
           ACTION: ${{ inputs.action }}
           WORKING_DIRECTORY: ${{ inputs.working_directory }}
+          OUTPUTS_FILE: ${{ runner.temp }}/terraform-outputs.md
         run: |
           if [ "$JOB_RESULT" = success ]; then STATUS='✅ Complete'; else STATUS='❌ Failed'; fi
           {
@@ -557,7 +612,14 @@ jobs:
             echo "|---|---|"
             echo "| Stack | `$WORKING_DIRECTORY` |"
             if [ "$JOB_RESULT" = success ]; then
-              echo "| Outputs | See the Terraform outputs in the apply logs. |"
+              echo
+              if [ "$ACTION" = destroy ]; then
+                echo "Infrastructure was destroyed; no Terraform outputs remain."
+              elif [ -s "$OUTPUTS_FILE" ]; then
+                cat "$OUTPUTS_FILE"
+              else
+                echo "Terraform outputs were not available."
+              fi
             else
               echo "| Error | Open the failed workflow step for details. |"
             fi

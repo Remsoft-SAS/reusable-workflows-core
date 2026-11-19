@@ -105,7 +105,7 @@ flowchart TD
     L --> M[Apply the saved plan]
 ```
 
-The apply job checks out the same caller revision, initializes the same stack/backend, downloads the saved plan from the same workflow run, and applies it. It does not create a new plan after approval. Terraform outputs are printed after a successful apply; Terraform marks sensitive outputs so their values remain hidden.
+The apply job checks out the same caller revision, initializes the same stack/backend, downloads the saved plan from the same workflow run, and applies it. It does not create a new plan after approval. After a successful apply, the GitHub Actions job summary renders each Terraform output as formatted JSON. The apply log's trailing `Outputs:` block is suppressed so values appear in the summary instead; outputs marked sensitive are redacted there.
 
 ## Plan, apply, and destroy
 
