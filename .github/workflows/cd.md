@@ -29,7 +29,7 @@ Resource creation and infrastructure changes are expected to be managed separate
 
 ## Component layout
 
-Set `components_directory` when one repository contains multiple independently deployable applications/services, such as microservices or multiple Lambdas. It points to their parent directory; each immediate child is a separate component and must have its own `package.json`. This does not mean one monolith split internally into modules: a monolith is one deployable unit and should leave this input empty. The same component folder structure must exist in the caller's source tree and in the downloaded artifact:
+Set `components_directory` when one repository contains multiple independently deployable applications/services, such as microservices or multiple Lambdas. It points to their parent directory; each immediate child is a separate component and must contain the file named by `component_manifest` (default `package.json`; use `pyproject.toml` for Python projects). This does not mean one monolith split internally into modules: a monolith is one deployable unit and should leave this input empty. The same component folder structure must exist in the caller's source tree and in the downloaded artifact:
 
 ```text
 services/
@@ -45,7 +45,7 @@ CI publishes one artifact per component named `<artifact_name>-<component>`. Wit
 
 ## Single service or monolith
 
-Leave `components_directory` empty in both CI and CD. CI uploads the configured artifact as-is (without a component suffix). CD treats the repository as one deployable unit, uses `component_name` for the resource naming template, and downloads the matching unsuffixed artifact.
+Leave `components_directory` empty in both CI and CD. CI uploads the configured artifact as-is (without a component suffix). CD treats the repository as one deployable unit, uses `component_name` for the resource naming template, and downloads the matching unsuffixed artifact. Set `component_manifest` to the project's root manifest when it is not `package.json` (for example, `pyproject.toml` for Python).
 
 Example caller for a monolithic Express/NestJS backend packaged for Lambda:
 
@@ -212,6 +212,54 @@ jobs:
 
 CI and CD receive the same `components_directory`, artifact prefix, and `shared_paths`. CI builds only changed services and uploads separate artifacts such as `backend-users` and `backend-orders`. If only `services/users/` changed, CD downloads `backend-users` and updates `payments_users-develop` (or the production name on `main`). If `packages/common/` changed, CI builds every service and CD downloads/deploys every component artifact.
 
+### 1a. Python services with one artifact per changed service
+
+Python CI discovers each service using `pyproject.toml` by default. Set the same `component_manifest` in CD so it detects the same folders and path changes:
+
+```yaml
+jobs:
+  build:
+    uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/ci-python.yml@main
+    with:
+      package_manager: uv
+      dependency_file: uv.lock
+      components_directory: services
+      component_manifest: pyproject.toml
+      working_directory: services/{component}
+      install_command: uv sync --locked --extra dev
+      lint_command: uv run ruff check .
+      test_command: uv run pytest
+      run_build: true
+      build_command: uv run python package.py --output release
+      upload_artifact: true
+      artifact_directory: services/{component}
+      artifact_path: release
+      artifact_name: backend
+      shared_paths: |
+        uv.lock
+        packages/common
+
+  deploy:
+    needs: build
+    uses: Remsoft-SAS/reusable-workflows-core/.github/workflows/cd.yml@main
+    with:
+      cloud_provider: aws
+      deployment_target: lambda
+      project_name: payments
+      environment: ${{ github.ref_name == 'main' && 'production' || 'develop' }}
+      artifact_name: backend
+      components_directory: services
+      component_manifest: pyproject.toml
+      shared_paths: |
+        uv.lock
+        packages/common
+      aws_region: us-east-1
+    secrets:
+      AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+```
+
+A change in `services/users/**` builds and deploys only `users`; a change in `packages/common/**` builds and deploys all services. Each package command must create a complete Lambda deployment directory under that service's `release/` folder.
+
 ### 2. Multiple static sites to AWS S3
 
 Use a dedicated component folder for each site. Each folder has its own Node package and build output, so a changed site produces and deploys only its matching artifact. Files under `shared_paths` rebuild and deploy every site.
@@ -352,6 +400,7 @@ CD can run without the reusable CI, but an earlier job in the same GitHub Action
 | `artifact_name` | string | Yes | — | Artifact prefix used by CI. CD appends `-<component>` when downloading, e.g. `backend-users`. |
 | `artifact_path` | string | No | `artifact` | Directory where the artifact is downloaded. |
 | `components_directory` | string | No | empty | Parent of multiple independently deployable apps/services (for example, microservices or Lambdas); empty selects one service or monolith. |
+| `component_manifest` | string | No | `package.json` | Relative project marker used at the repository root or inside each component folder; Python callers commonly set `pyproject.toml`. |
 | `component_name` | string | No | `app` | Resource component identifier in single-service mode; ignored in multi-component mode. |
 | `shared_paths` | string | No | empty | Newline-separated paths that trigger all component deployments. |
 | `base_sha` | string | No | empty | Comparison base for manual/custom events; empty deploys all. |
@@ -369,7 +418,7 @@ The caller must grant `contents: read` and `id-token: write`. Outputs are `resul
 
 ## Current scope and limitations
 
-- CI discovers and builds all immediate child folders containing `package.json` under `components_directory`. Each matrix job installs dependencies and emits one artifact; for large monorepos, dependency installation is repeated per component.
+- CI discovers and builds immediate child folders containing the selected project manifest under `components_directory`. Each matrix job installs dependencies and emits one artifact; for large monorepos, dependency installation is repeated per component.
 - CI and CD must use the same `components_directory` and artifact prefix. CI artifact names are `<prefix>-<folder-name>`; CD selects the matching artifact after detecting source changes.
 - Built-in deploy targets are AWS Lambda, AWS S3, GCP Cloud Run, and GCP Cloud Storage. CloudFront/load balancer invalidation, ECS, EC2, GCP Cloud Functions, and other targets are not implemented yet.
 - CD updates existing resources. Create functions/services and infrastructure with the infrastructure workflow or IaC pipeline.

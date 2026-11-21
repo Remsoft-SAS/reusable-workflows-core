@@ -19,7 +19,12 @@ on:
         required: false
         type: string
         default: ''
-        description: 'Optional directory containing one package.json folder per component; empty deploys one service'
+        description: 'Optional directory containing one independently deployable project per child folder; empty deploys one service'
+      component_manifest:
+        required: false
+        type: string
+        default: package.json
+        description: Relative file used to identify a project and its components, such as package.json or pyproject.toml
       component_name:
         required: false
         type: string
@@ -107,6 +112,7 @@ jobs:
         id: detect
         env:
           COMPONENTS_DIRECTORY: ${{ inputs.components_directory }}
+          COMPONENT_MANIFEST: ${{ inputs.component_manifest }}
           SINGLE_COMPONENT_NAME: ${{ inputs.component_name }}
           SHARED_PATHS: ${{ inputs.shared_paths }}
           EVENT_NAME: ${{ github.event_name }}
@@ -122,16 +128,19 @@ jobs:
 
           repo_root = pathlib.Path.cwd()
           component_directory = os.environ["COMPONENTS_DIRECTORY"]
+          component_manifest = os.environ["COMPONENT_MANIFEST"]
+          if not component_manifest or pathlib.PurePosixPath(component_manifest).is_absolute() or ".." in pathlib.PurePosixPath(component_manifest).parts:
+              raise SystemExit("component_manifest must be a relative path inside the project")
           if component_directory:
               component_root = pathlib.Path(component_directory)
               if not component_root.is_dir():
                   raise SystemExit(f"Components directory not found in caller repository: {component_root}")
-              components = sorted(path.name for path in component_root.iterdir() if path.is_dir() and (path / "package.json").exists())
+              components = sorted(path.name for path in component_root.iterdir() if path.is_dir() and (path / component_manifest).is_file())
               if not components:
-                  raise SystemExit(f"No component directories with package.json found in {component_root}")
+                  raise SystemExit(f"No component directories with {component_manifest} found in {component_root}")
           else:
-              if not pathlib.Path("package.json").is_file():
-                  raise SystemExit("Single-service mode requires package.json at the repository root")
+              if not pathlib.Path(component_manifest).is_file():
+                  raise SystemExit(f"Single-service mode requires {component_manifest} at the repository root")
               components = [os.environ["SINGLE_COMPONENT_NAME"]]
 
           event = os.environ["EVENT_NAME"]

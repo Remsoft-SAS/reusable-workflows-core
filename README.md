@@ -7,6 +7,7 @@ Reusable GitHub Actions workflows for application CI and artifact deployment. Ea
 | Workflow | Purpose | Usage guide |
 |---|---|---|
 | [`ci-node.yml`](.github/workflows/ci-node.yml) | Builds one app or discovers monorepo service folders and publishes one artifact per service. | [ci-node.md](.github/workflows/ci-node.md) |
+| [`ci-python.yml`](.github/workflows/ci-python.yml) | Installs and checks one Python app or changed monorepo components, with optional packaging and artifact upload. | [ci-python.md](.github/workflows/ci-python.md) |
 | [`cd.yml`](.github/workflows/cd.yml) | Detects changed components, applies resource naming conventions, and deploys artifacts to AWS Lambda/S3 or GCP Cloud Run/Cloud Storage. | [cd.md](.github/workflows/cd.md) |
 | [`terraform.yml`](.github/workflows/terraform.yml) | Plans, validates, and optionally applies or destroys the caller's Terraform stack on AWS or GCP with OIDC. | [terraform.md](.github/workflows/terraform.md) |
 
