@@ -25,7 +25,7 @@ Built-in destinations:
 | GCP | `cloud-run` | Deploys the selected component directory as a Cloud Run service using `gcloud run deploy --source`. |
 | GCP | `cloud-storage` | Syncs the selected static artifact directory to an existing Cloud Storage bucket and removes remote files that are no longer in the artifact. |
 
-Resource creation and infrastructure changes are expected to be managed separately. This workflow updates application code for existing resources.
+Resource creation and infrastructure changes are expected to be managed separately. This workflow updates application code for existing resources. The `deploy` job is assigned the GitHub Environment named by the `environment` input, so environment-level secrets, variables, protection rules, and required approvals apply to deployment.
 
 ## Component layout
 
@@ -394,7 +394,7 @@ CD can run without the reusable CI, but an earlier job in the same GitHub Action
 | `cloud_provider` | string | Yes | — | `aws` or `gcp`. |
 | `deployment_target` | string | Yes | — | `lambda` or `s3` for AWS; `cloud-run` or `cloud-storage` for GCP. |
 | `project_name` | string | No | empty | Optional project prefix used in resource naming. |
-| `environment` | string | Yes | — | Environment name used in resource naming. |
+| `environment` | string | Yes | — | GitHub Environment and resource naming value, such as `develop` or `production`. Configure matching GitHub Environments in the caller repository. |
 | `resource_name` | string | No | empty | Exact resource name for one service; overrides the naming convention. Not used in multi-component mode. |
 | `resource_name_template` | string | No | Provider default | Name template with `{project}`, `{component}`, `{environment}`. |
 | `artifact_name` | string | Yes | — | Artifact prefix used by CI. CD appends `-<component>` when downloading, e.g. `backend-users`. |
@@ -414,7 +414,7 @@ CD can run without the reusable CI, but an earlier job in the same GitHub Action
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | GCP | Workload Identity Federation provider resource name. |
 | `GCP_SERVICE_ACCOUNT` | GCP | Service account impersonated through Workload Identity Federation. |
 
-The caller must grant `contents: read` and `id-token: write`. Outputs are `result` and `deployed_components` (a JSON array). A dependent job should also inspect `needs.<job>.result`.
+The caller must grant `contents: read` and `id-token: write`. Configure GitHub Environments with names matching the `environment` input (for example, `develop` and `production`) and place environment-scoped variables/secrets and approval rules there as needed. Outputs are `result` and `deployed_components` (a JSON array). A dependent job should also inspect `needs.<job>.result`.
 
 ## Current scope and limitations
 

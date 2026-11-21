@@ -56,10 +56,9 @@ on:
         default: ''
         description: Project identifier used to build each cloud resource name
       environment:
-        required: false
+        required: true
         type: string
-        default: ''
-        description: Deployment environment used to build each cloud resource name
+        description: GitHub Environment and resource naming environment, such as develop or production
       resource_name_template:
         required: false
         type: string
@@ -181,6 +180,8 @@ jobs:
     needs: detect
     if: needs.detect.outputs.components != '[]'
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
     permissions:
       contents: read
       id-token: write
