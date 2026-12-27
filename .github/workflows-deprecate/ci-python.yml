@@ -1,0 +1,95 @@
+name: CI Python (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      python_version:
+        required: false
+        type: string
+        default: '3.13'
+      run_tests:
+        required: false
+        type: boolean
+        default: true
+      run_lint:
+        required: false
+        type: boolean
+        default: true
+      test_path:
+        required: false
+        type: string
+        default: 'tests'
+        description: 'Ruta de los tests ej: lambdas/whatsapp_agent/tests'
+      python_path:
+        required: false
+        type: string
+        default: ''
+        description: 'PYTHONPATH adicional ej: lambdas/whatsapp_agent/src:.'
+
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: env.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      # 🚀 Smart Discovery: Inyectar secretos dinámicamente
+      - name: Inject Secrets
+        run: |
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          version: "latest"
+
+      - name: Install Python
+        run: uv python install ${{ inputs.python_version }}
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Run lint
+        if: inputs.run_lint == true
+        run: uv run ruff check .
+        continue-on-error: true
+
+      - name: Run tests
+        if: inputs.run_tests == true
+        run: |
+          export PYTHONPATH=$PYTHONPATH:${{ inputs.python_path }}
+          uv run pytest ${{ inputs.test_path }} -v
+        env:
+          ENVIRONMENT: test
+          LOG_LEVEL: INFO
+
+      - name: CI Summary
+        if: always()
+        run: |
+          echo "## 🐍 CI Python Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Python:** ${{ inputs.python_version }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Lint:** ${{ inputs.run_lint }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Tests:** ${{ inputs.run_tests }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Test path:** ${{ inputs.test_path }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY

@@ -2,94 +2,399 @@ name: CI Python (Reusable)
 
 on:
   workflow_call:
+    outputs:
+      result:
+        description: 'Overall CI result: success or failure'
+        value: ${{ jobs.result.outputs.result }}
+      artifact_names:
+        description: JSON list of artifacts produced
+        value: ${{ jobs.discover.outputs.artifact_names }}
+      components:
+        description: JSON list of Python components selected for this run
+        value: ${{ jobs.discover.outputs.components }}
     inputs:
       python_version:
         required: false
         type: string
-        default: '3.13'
-      run_tests:
+        default: '3.12'
+      package_manager:
         required: false
-        type: boolean
-        default: true
+        type: string
+        default: pip
+        description: 'Dependency tool: pip, uv, or custom; commands are caller-configurable'
+      components_directory:
+        required: false
+        type: string
+        default: ''
+        description: Parent folder of independent Python components; empty means one project
+      component_manifest:
+        required: false
+        type: string
+        default: pyproject.toml
+        description: File used to identify Python components under components_directory
+      working_directory:
+        required: false
+        type: string
+        default: .
+        description: Project root where install, lint, test, and build commands run
+      dependency_file:
+        required: false
+        type: string
+        default: requirements.txt
+        description: Dependency file used for pip install and dependency caching
+      install_command:
+        required: false
+        type: string
+        default: python -m pip install -r requirements.txt
+        description: Shell command used to install project dependencies
       run_lint:
         required: false
         type: boolean
         default: true
-      test_path:
+      lint_command:
         required: false
         type: string
-        default: 'tests'
-        description: 'Ruta de los tests ej: lambdas/whatsapp_agent/tests'
-      python_path:
+        default: python -m ruff check .
+        description: Lint command; supports {component} in monorepo mode
+      run_tests:
+        required: false
+        type: boolean
+        default: true
+      test_command:
+        required: false
+        type: string
+        default: python -m pytest
+        description: Test command; supports {component} in monorepo mode
+      test_environment:
+        required: false
+        type: string
+        default: '{}'
+        description: JSON object of string environment variables for tests
+      run_build:
+        required: false
+        type: boolean
+        default: false
+      build_command:
         required: false
         type: string
         default: ''
-        description: 'PYTHONPATH adicional ej: lambdas/whatsapp_agent/src:.'
-
-    secrets:
-      BOT_APP_ID:
+        description: Build or packaging command; supports {component} in monorepo mode
+      upload_artifact:
         required: false
-      BOT_PRIVATE_KEY:
+        type: boolean
+        default: false
+      artifact_name:
         required: false
+        type: string
+        default: python-build
+        description: Artifact name or prefix for monorepo components
+      artifact_directory:
+        required: false
+        type: string
+        default: .
+        description: Base directory used to resolve artifact_path; supports {component}
+      artifact_path:
+        required: false
+        type: string
+        default: release
+        description: Deployable output path relative to artifact_directory
+      shared_paths:
+        required: false
+        type: string
+        default: ''
+        description: Newline-separated repository paths that require rebuilding every component
+      base_sha:
+        required: false
+        type: string
+        default: ''
+        description: Optional base commit for manual/custom events; empty means build every component
 
 jobs:
-  ci:
+  discover:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    env:
-      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
-
+    outputs:
+      components: ${{ steps.discover.outputs.components }}
+      multi: ${{ steps.discover.outputs.multi }}
+      artifact_names: ${{ steps.discover.outputs.artifact_names }}
     steps:
-      - name: Generate GitHub App Token
-        id: app-token
-        if: env.BOT_APP_ID != ''
-        uses: actions/create-github-app-token@v1
-        with:
-          app-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-
       - uses: actions/checkout@v4
         with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
-
-      # 🚀 Smart Discovery: Inyectar secretos dinámicamente
-      - name: Inject Secrets
-        run: |
-          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | select(.key | (startswith("APP_VAR_") or startswith("TF_VAR_"))) | "\(.key)=\(.value)"' >> $GITHUB_ENV
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v4
-        with:
-          version: "latest"
-
-      - name: Install Python
-        run: uv python install ${{ inputs.python_version }}
-
-      - name: Install dependencies
-        run: uv sync --extra dev
-
-      - name: Run lint
-        if: inputs.run_lint == true
-        run: uv run ruff check .
-        continue-on-error: true
-
-      - name: Run tests
-        if: inputs.run_tests == true
-        run: |
-          export PYTHONPATH=$PYTHONPATH:${{ inputs.python_path }}
-          uv run pytest ${{ inputs.test_path }} -v
+          fetch-depth: 0
+      - name: Discover Python components
+        id: discover
         env:
-          ENVIRONMENT: test
-          LOG_LEVEL: INFO
-
-      - name: CI Summary
-        if: always()
+          COMPONENTS_DIRECTORY: ${{ inputs.components_directory }}
+          COMPONENT_MANIFEST: ${{ inputs.component_manifest }}
+          ARTIFACT_PREFIX: ${{ inputs.artifact_name }}
+          ARTIFACT_ENABLED: ${{ inputs.run_build && inputs.upload_artifact }}
+          SHARED_PATHS: ${{ inputs.shared_paths }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          INPUT_BASE_SHA: ${{ inputs.base_sha }}
         run: |
-          echo "## 🐍 CI Python Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Python:** ${{ inputs.python_version }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Lint:** ${{ inputs.run_lint }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Tests:** ${{ inputs.run_tests }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Test path:** ${{ inputs.test_path }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+
+          root = os.environ["COMPONENTS_DIRECTORY"]
+          manifest = os.environ["COMPONENT_MANIFEST"]
+          if not manifest or pathlib.PurePosixPath(manifest).is_absolute() or ".." in pathlib.PurePosixPath(manifest).parts:
+              raise SystemExit("component_manifest must be a relative path inside each component")
+          if not root:
+              components = ["."]
+          else:
+              directory = pathlib.Path(root)
+              if not directory.is_dir():
+                  raise SystemExit(f"components_directory not found: {root}")
+              components = sorted(path.name for path in directory.iterdir() if path.is_dir() and (path / manifest).is_file())
+              if not components:
+                  raise SystemExit(f"No child directories with {manifest} found under {root}")
+
+          multi = bool(root)
+          reason = "Single-project build" if not multi else "No comparison base; building every component"
+          if multi:
+              event = os.environ["EVENT_NAME"]
+              base = os.environ["PR_BASE_SHA"] if event == "pull_request" else os.environ["EVENT_BEFORE"]
+              base = base or os.environ["INPUT_BASE_SHA"]
+              if base and set(base) != {"0"}:
+                  subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"], check=True)
+                  changed = subprocess.check_output(["git", "diff", "--name-only", f"{base}...HEAD"], text=True).splitlines()
+                  prefix = root.strip("/") + "/"
+                  shared = [path.strip().strip("/") for path in os.environ["SHARED_PATHS"].splitlines() if path.strip()]
+                  if any(path == item or path.startswith(item + "/") for path in changed for item in shared):
+                      reason = "Shared path changed; building every component"
+                  else:
+                      components = [name for name in components if any(path.startswith(f"{prefix}{name}/") for path in changed)]
+                      reason = "Building components with changed paths"
+
+          artifact_prefix = os.environ["ARTIFACT_PREFIX"]
+          artifact_names = [artifact_prefix + (f"-{name}" if multi else "") for name in components] if os.environ["ARTIFACT_ENABLED"] == "true" else []
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"components={json.dumps(components)}\n")
+              output.write(f"multi={str(multi).lower()}\n")
+              output.write(f"artifact_names={json.dumps(artifact_names)}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Python CI component selection\n\n")
+              summary.write(f"{reason}. Components: {', '.join(components) if components else 'none'}\n")
+          PY
+
+  ci:
+    needs: discover
+    if: needs.discover.outputs.components != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(needs.discover.outputs.components) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve component paths
+        id: paths
+        env:
+          COMPONENT: ${{ matrix.component }}
+          MULTI_COMPONENT: ${{ needs.discover.outputs.multi }}
+          COMPONENTS_DIRECTORY: ${{ inputs.components_directory }}
+          WORKING_DIRECTORY: ${{ inputs.working_directory }}
+          ARTIFACT_DIRECTORY: ${{ inputs.artifact_directory }}
+          ARTIFACT_PATH: ${{ inputs.artifact_path }}
+          ARTIFACT_PREFIX: ${{ inputs.artifact_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          component = os.environ["COMPONENT"]
+          working = os.environ["WORKING_DIRECTORY"].replace("{component}", component)
+          if os.environ["MULTI_COMPONENT"] == "true" and working == ".":
+              working = f"{os.environ['COMPONENTS_DIRECTORY']}/{component}"
+          artifact_directory = os.environ["ARTIFACT_DIRECTORY"].replace("{component}", component)
+          if os.environ["MULTI_COMPONENT"] == "true" and artifact_directory == ".":
+              artifact_directory = f"{os.environ['COMPONENTS_DIRECTORY']}/{component}"
+          artifact_path = os.environ["ARTIFACT_PATH"].replace("{component}", component)
+          artifact_name = os.environ["ARTIFACT_PREFIX"] + (f"-{component}" if os.environ["MULTI_COMPONENT"] == "true" else "")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"working_directory={working}\n")
+              output.write(f"artifact_directory={artifact_directory}\n")
+              output.write(f"artifact_path={artifact_path}\n")
+              output.write(f"artifact_name={artifact_name}\n")
+          PY
+      - name: Validate project configuration
+        working-directory: ${{ steps.paths.outputs.working_directory }}
+        env:
+          PACKAGE_MANAGER: ${{ inputs.package_manager }}
+          DEPENDENCY_FILE: ${{ inputs.dependency_file }}
+        run: |
+          case "$PACKAGE_MANAGER" in pip|uv|custom) ;; *) echo "::error::package_manager must be pip, uv, or custom"; exit 1 ;; esac
+          if [ "$PACKAGE_MANAGER" = "pip" ] && [ ! -f "$DEPENDENCY_FILE" ]; then
+            echo "::error::Dependency file not found: $DEPENDENCY_FILE; override install_command if this project uses another layout"
+            exit 1
+          fi
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+          cache: ${{ inputs.package_manager == 'pip' && 'pip' || '' }}
+          cache-dependency-path: ${{ format('{0}/{1}', steps.paths.outputs.working_directory, inputs.dependency_file) }}
+      - name: Set up uv
+        if: inputs.package_manager == 'uv'
+        uses: astral-sh/setup-uv@v6
+      - name: Install dependencies
+        id: install
+        working-directory: ${{ steps.paths.outputs.working_directory }}
+        env:
+          INSTALL_COMMAND: ${{ inputs.install_command }}
+        run: bash -euo pipefail -c "$INSTALL_COMMAND"
+      - name: Run lint
+        id: lint
+        if: inputs.run_lint
+        working-directory: ${{ steps.paths.outputs.working_directory }}
+        env:
+          COMMAND: ${{ inputs.lint_command }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          COMMAND="${COMMAND//\{component\}/$COMPONENT}"
+          bash -euo pipefail -c "$COMMAND"
+      - name: Prepare test environment
+        if: inputs.run_tests
+        working-directory: ${{ steps.paths.outputs.working_directory }}
+        env:
+          TEST_ENVIRONMENT_JSON: ${{ inputs.test_environment }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import uuid
+          try:
+              values = json.loads(os.environ["TEST_ENVIRONMENT_JSON"])
+          except json.JSONDecodeError as error:
+              raise SystemExit(f"test_environment must be valid JSON: {error}")
+          if not isinstance(values, dict):
+              raise SystemExit("test_environment must be a JSON object")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+              for key, value in values.items():
+                  if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                      raise SystemExit(f"Invalid environment variable name: {key!r}")
+                  if not isinstance(value, str):
+                      raise SystemExit(f"Environment variable {key!r} must have a string value")
+                  delimiter = f"GH_ENV_{uuid.uuid4().hex}"
+                  while delimiter in value:
+                      delimiter = f"GH_ENV_{uuid.uuid4().hex}"
+                  env_file.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
+          PY
+      - name: Run tests
+        id: tests
+        if: inputs.run_tests
+        working-directory: ${{ steps.paths.outputs.working_directory }}
+        env:
+          COMMAND: ${{ inputs.test_command }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          COMMAND="${COMMAND//\{component\}/$COMPONENT}"
+          bash -euo pipefail -c "$COMMAND"
+      - name: Build package
+        id: build
+        if: inputs.run_build
+        working-directory: ${{ steps.paths.outputs.working_directory }}
+        env:
+          COMMAND: ${{ inputs.build_command }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          COMMAND="${COMMAND//\{component\}/$COMPONENT}"
+          bash -euo pipefail -c "$COMMAND"
+      - name: Verify artifact output
+        id: verify
+        if: inputs.run_build && inputs.upload_artifact
+        env:
+          ARTIFACT_DIRECTORY: ${{ steps.paths.outputs.artifact_directory }}
+          ARTIFACT_PATH: ${{ steps.paths.outputs.artifact_path }}
+        run: |
+          OUTPUT_PATH="$ARTIFACT_DIRECTORY/$ARTIFACT_PATH"
+          if [ -e "$OUTPUT_PATH" ]; then
+            echo "Build output found at $OUTPUT_PATH"
+            du -sh "$OUTPUT_PATH"
+          else
+            echo "::error::Build output not found at $OUTPUT_PATH"
+            exit 1
+          fi
+      - name: Upload build artifact
+        id: artifact
+        if: inputs.run_build && inputs.upload_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.paths.outputs.artifact_name }}
+          path: ${{ format('{0}/{1}', steps.paths.outputs.artifact_directory, steps.paths.outputs.artifact_path) }}
+          retention-days: 7
+      - name: CI Summary
+        id: summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPONENT: ${{ matrix.component }}
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          PACKAGE_MANAGER: ${{ inputs.package_manager }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          ARTIFACT_OUTCOME: ${{ steps.artifact.outcome }}
+          ARTIFACT_NAME: ${{ steps.paths.outputs.artifact_name }}
+          ARTIFACT_LOCATION: ${{ format('{0}/{1}', steps.paths.outputs.artifact_directory, steps.paths.outputs.artifact_path) }}
+        run: |
+          python3 - <<'PY'
+          import os
+          result = os.environ["RESULT"]
+          def icon(value):
+              return {"success": "✅ Passed", "failure": "❌ Failed", "skipped": "➖ Skipped"}.get(value, f"ℹ️ {value or 'not run'}")
+          lines = [
+              f"# Python CI — {os.environ['COMPONENT']} — {icon(result)}", "",
+              "| Check | Result |", "|---|---|",
+              f"| Install dependencies | {icon(os.environ['INSTALL_OUTCOME'])} |",
+              f"| Lint | {icon(os.environ['LINT_OUTCOME'])} |",
+              f"| Tests | {icon(os.environ['TEST_OUTCOME'])} |",
+              f"| Build | {icon(os.environ['BUILD_OUTCOME'])} |",
+              f"| Verify output | {icon(os.environ['VERIFY_OUTCOME'])} |",
+              f"| Upload artifact | {icon(os.environ['ARTIFACT_OUTCOME'])} |", "",
+              f"**Python:** {os.environ['PYTHON_VERSION']} · **Dependency tool:** {os.environ['PACKAGE_MANAGER']} · **Commit:** `{os.environ['GITHUB_SHA']}`"
+          ]
+          if os.environ["ARTIFACT_NAME"] and os.environ["BUILD_OUTCOME"] != "skipped":
+              lines += ["", f"**Artifact:** `{os.environ['ARTIFACT_NAME']}` (path: `{os.environ['ARTIFACT_LOCATION']}`)"]
+          if result != "success":
+              lines += ["", "> [!CAUTION]", "> CI failed. Open the failed step in this run for the error output. The caller can inspect `needs.<job>.result` or the reusable workflow output `result`."]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"result={result}\n")
+          PY
+  result:
+    needs: [discover, ci]
+    if: always()
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.aggregate.outputs.result }}
+    steps:
+      - name: Aggregate CI result
+        id: aggregate
+        env:
+          DISCOVERY_RESULT: ${{ needs.discover.result }}
+          CI_RESULT: ${{ needs.ci.result }}
+        run: |
+          if [ "$DISCOVERY_RESULT" != "success" ] || { [ "$CI_RESULT" != "success" ] && [ "$CI_RESULT" != "skipped" ]; }; then
+            RESULT=failure
+          else
+            RESULT=success
+          fi
+          echo "result=$RESULT" >> "$GITHUB_OUTPUT"
+          if [ "$RESULT" = "success" ]; then
+            echo "## Python CI — ✅ Complete" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$CI_RESULT" = "skipped" ]; then echo "No components changed; no build jobs were needed." >> "$GITHUB_STEP_SUMMARY"; fi
+          else
+            echo "## Python CI — ❌ Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "Review the failed discovery or component job for details." >> "$GITHUB_STEP_SUMMARY"
+          fi

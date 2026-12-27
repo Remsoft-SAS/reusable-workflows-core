@@ -1,0 +1,225 @@
+name: Deploy Lambda Layer (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+        description: 'develop o production'
+      layer_name:
+        required: true
+        type: string
+        description: 'Nombre del layer ej: core-utils'
+      node_version:
+        required: false
+        type: string
+        default: '22'
+      aws_region:
+        required: false
+        type: string
+        default: 'us-east-1'
+      compatible_runtimes:
+        required: false
+        type: string
+        default: 'nodejs22.x'
+        description: 'Runtimes compatibles separados por espacio'
+      compatible_architectures:
+        required: false
+        type: string
+        default: 'x86_64'
+        description: 'Arquitecturas compatibles separadas por espacio'
+      update_functions:
+        required: false
+        type: boolean
+        default: true
+        description: 'Actualizar todas las lambdas que usan este layer'
+      registry_tag:
+        required: false
+        type: string
+        default: 'latest'
+        description: 'Tag de npm a usar para paquetes @remsoft-sas/* (latest, beta, next)'
+
+    secrets:
+      BOT_APP_ID:
+        required: false
+      BOT_PRIVATE_KEY:
+        required: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+      packages: read
+    env:
+      BOT_APP_ID: ${{ secrets.BOT_APP_ID }}
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: env.BOT_APP_ID != ''
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Detect Project Context
+        id: context
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          PROJECT="${{ vars.PROJECT_NAME }}"
+          if [ -z "$PROJECT" ]; then
+            PROJECT=$(echo "$REPO_NAME" | cut -d'_' -f1)
+          fi
+          echo "project=$PROJECT" >> $GITHUB_OUTPUT
+          echo "project_upper=$(echo $PROJECT | tr '[:lower:]' '[:upper:]')" >> $GITHUB_OUTPUT
+          echo "🚀 Project detected: $PROJECT"
+
+          # 🚀 Smart Discovery: Inyectar secretos dinámicamente
+          echo '${{ toJson(secrets) }}' | jq -r 'to_entries[] | (select(.key | startswith("TF_VAR_")) | "TF_VAR_\(.key | sub("TF_VAR_"; "") | ascii_downcase)=\(.value)"), (select(.key | startswith("APP_VAR_")) | "\(.key)=\(.value)")' >> $GITHUB_ENV
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@remsoft-sas'
+
+      - name: Set registry tag for @remsoft-sas/* packages
+        if: inputs.registry_tag != 'latest'
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const tag = '${{ inputs.registry_tag }}';
+            for (const key of Object.keys(pkg.dependencies || {})) {
+              if (key.startsWith('@remsoft-sas/')) pkg.dependencies[key] = tag;
+            }
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+          "
+          echo "📌 Updated @remsoft-sas/* packages to tag: ${{ inputs.registry_tag }}"
+
+      - name: Install dependencies
+        env:
+          NODE_AUTH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f "pnpm-lock.yaml" ]; then
+            corepack enable pnpm
+            pnpm install --no-frozen-lockfile
+          elif [ -f "package-lock.json" ]; then
+            npm ci
+          elif [ -f "yarn.lock" ]; then
+            yarn install --frozen-lockfile
+          elif [ -f "package.json" ]; then
+            npm install
+          else
+            echo "⏭️ No package.json found."
+          fi
+
+      - name: Build layer
+        run: |
+          if [ -f "pnpm-lock.yaml" ]; then
+            pnpm run build 2>/dev/null || true
+            pnpm run build:all 2>/dev/null || true
+          else
+            npm run build 2>/dev/null || true
+            npm run build:all 2>/dev/null || true
+          fi
+
+      - name: Package layer
+        run: |
+          mkdir -p layer/nodejs
+          cp -r node_modules layer/nodejs/
+          if [ -d dist ]; then
+            cp -r dist/* layer/nodejs/
+          fi
+          cd layer && zip -r ../layer.zip .
+          echo "📦 Layer size: $(du -sh ../layer.zip | cut -f1)"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets[format('{0}_ROLE_ARN_{1}', steps.context.outputs.project_upper, inputs.environment == 'production' && 'PDN' || 'DEV')] }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Publish layer version
+        id: publish
+        run: |
+          LAYER_FULL_NAME="${{ inputs.layer_name }}-${{ inputs.environment }}"
+          
+          RUNTIMES=$(echo "${{ inputs.compatible_runtimes }}" | tr ' ' '\n' | jq -R . | jq -s .)
+          ARCHS=$(echo "${{ inputs.compatible_architectures }}" | tr ' ' '\n' | jq -R . | jq -s .)
+
+          LAYER_VERSION=$(aws lambda publish-layer-version \
+            --layer-name "${LAYER_FULL_NAME}" \
+            --zip-file fileb://layer.zip \
+            --compatible-runtimes $(echo ${{ inputs.compatible_runtimes }}) \
+            --compatible-architectures $(echo ${{ inputs.compatible_architectures }}) \
+            --query 'Version' \
+            --output text)
+
+          LAYER_ARN=$(aws lambda list-layer-versions \
+            --layer-name "${LAYER_FULL_NAME}" \
+            --query "LayerVersions[?Version==\`${LAYER_VERSION}\`].LayerVersionArn" \
+            --output text)
+
+          echo "layer_version=${LAYER_VERSION}" >> $GITHUB_OUTPUT
+          echo "layer_arn=${LAYER_ARN}" >> $GITHUB_OUTPUT
+          echo "layer_name=${LAYER_FULL_NAME}" >> $GITHUB_OUTPUT
+          echo "📌 Published layer version: ${LAYER_VERSION}"
+          echo "📌 Layer ARN: ${LAYER_ARN}"
+
+      - name: Update functions using this layer
+        if: inputs.update_functions == true
+        run: |
+          LAYER_ARN="${{ steps.publish.outputs.layer_arn }}"
+          LAYER_BASE="${{ inputs.layer_name }}"
+
+          echo "🔍 Finding functions using layer ${LAYER_BASE}..."
+
+          FUNCTIONS=$(aws lambda list-functions \
+            --query "Functions[].FunctionName" \
+            --output text)
+
+          for FUNCTION in $FUNCTIONS; do
+            LAYERS=$(aws lambda get-function-configuration \
+              --function-name "$FUNCTION" \
+              --query "Layers[].Arn" \
+              --output text 2>/dev/null || echo "")
+
+            if echo "$LAYERS" | grep -q "${LAYER_BASE}"; then
+              echo "🔄 Updating ${FUNCTION} with new layer version..."
+
+              NEW_LAYERS=$(aws lambda get-function-configuration \
+                --function-name "$FUNCTION" \
+                --query "Layers[].Arn" \
+                --output json | \
+                jq --arg old "${LAYER_BASE}" --arg new "${LAYER_ARN}" \
+                '[.[] | if contains($old) then $new else . end]' | \
+                jq -r '.[]')
+
+              aws lambda update-function-configuration \
+                --function-name "$FUNCTION" \
+                --layers $NEW_LAYERS
+
+              aws lambda wait function-updated --function-name "$FUNCTION"
+              echo "✅ ${FUNCTION} updated"
+            fi
+          done
+
+      - name: Summary
+        run: |
+          echo "## 🔧 Layer Deploy Summary" >> $GITHUB_STEP_SUMMARY
+          echo "**Layer:** ${{ steps.publish.outputs.layer_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Version:** ${{ steps.publish.outputs.layer_version }}" >> $GITHUB_STEP_SUMMARY
+          echo "**ARN:** ${{ steps.publish.outputs.layer_arn }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Runtimes:** ${{ inputs.compatible_runtimes }}" >> $GITHUB_STEP_SUMMARY
