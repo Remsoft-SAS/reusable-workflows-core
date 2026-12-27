@@ -301,9 +301,21 @@ jobs:
       AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
 ```
 
-For folders `sites/storefront` and `sites/admin`, the default bucket names are `acme-web-prod-4821-storefront-production` and `acme-web-prod-4821-admin-production`. Create the buckets and configure access and any CDN through IaC. CD only syncs files to existing buckets. S3 bucket names must be globally unique.
+For folders `sites/storefront` and `sites/admin`, the default bucket names are `acme-web-prod-4821-storefront-production` and `acme-web-prod-4821-admin-production`. Create the buckets and configure access and any CDN through IaC. S3 bucket names must be globally unique.
 
 For one static site, leave `components_directory` empty and provide `resource_name` with the exact bucket name, or customize `resource_name_template`.
+
+#### CloudFront cache invalidation
+
+Pass the ID of the existing distribution in the deploy job's `with` block.
+
+```yaml
+      cloudfront_distribution_id: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+```
+
+Define `CLOUDFRONT_DISTRIBUTION_ID` as a repository variable in the caller. If the caller deploys to multiple environments, it can pass the appropriate distribution ID for each environment. Grant the AWS role used by CD `cloudfront:CreateInvalidation` on the distribution ARN.
+
+After each successful S3 sync, CD requests invalidation for `/*`. A rejected request fails the job. CloudFront processes accepted requests asynchronously. Each component in a matrix uses the same configured distribution ID. Use separate deploy calls when sites have distinct distributions.
 
 ### 3. GCP Cloud Run services
 
@@ -405,6 +417,7 @@ CD can run without the reusable CI, but an earlier job in the same GitHub Action
 | `shared_paths` | string | No | empty | Newline-separated paths that trigger all component deployments. |
 | `base_sha` | string | No | empty | Comparison base for manual/custom events; empty deploys all. |
 | `aws_region` | string | AWS only | empty | AWS region for Lambda or S3. |
+| `cloudfront_distribution_id` | string | No | empty | Existing CloudFront distribution to invalidate after a successful S3 sync. |
 | `gcp_project_id` | string | GCP only | empty | Google Cloud project id for Cloud Run or Cloud Storage. |
 | `gcp_region` | string | Cloud Run only | empty | Cloud Run region; not required for Cloud Storage. |
 
@@ -420,7 +433,7 @@ The caller must grant `contents: read` and `id-token: write`. Configure GitHub E
 
 - CI discovers and builds immediate child folders containing the selected project manifest under `components_directory`. Each matrix job installs dependencies and emits one artifact; for large monorepos, dependency installation is repeated per component.
 - CI and CD must use the same `components_directory` and artifact prefix. CI artifact names are `<prefix>-<folder-name>`; CD selects the matching artifact after detecting source changes.
-- Built-in deploy targets are AWS Lambda, AWS S3, GCP Cloud Run, and GCP Cloud Storage. CloudFront/load balancer invalidation, ECS, EC2, GCP Cloud Functions, and other targets are not implemented yet.
+- Built-in deploy targets are AWS Lambda, AWS S3 with optional CloudFront invalidation, GCP Cloud Run, and GCP Cloud Storage.
 - CD updates existing resources. Create functions/services and infrastructure with the infrastructure workflow or IaC pipeline.
 
 ## Troubleshooting

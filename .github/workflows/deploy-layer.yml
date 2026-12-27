@@ -1,0 +1,183 @@
+name: Deploy Lambda layer (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      aws_region:
+        required: true
+        type: string
+      layer_name:
+        required: true
+        type: string
+        description: Exact AWS layer name for the selected environment
+      artifact_name:
+        type: string
+        description: Current-run artifact containing layer.zip at its root
+      layer_version:
+        type: string
+        description: Existing version number to apply instead of publishing
+      function_name:
+        type: string
+        description: Optional function name to update instead of all consumers
+      compatible_runtimes:
+        type: string
+        description: Space-separated Lambda runtimes for a new version
+      compatible_architectures:
+        type: string
+        description: Space-separated Lambda architectures for a new version
+    secrets:
+      AWS_ROLE_TO_ASSUME:
+        required: true
+    outputs:
+      layer_arn:
+        description: Versioned ARN of the published or selected layer
+        value: ${{ jobs.deploy.outputs.layer_arn }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: lambda-layer-${{ inputs.environment }}-${{ inputs.aws_region }}-${{ inputs.layer_name }}
+      cancel-in-progress: false
+    outputs:
+      layer_arn: ${{ steps.layer.outputs.layer_arn }}
+    steps:
+      - name: Validate layer inputs
+        env:
+          ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          LAYER_VERSION: ${{ inputs.layer_version }}
+        run: |
+          if [[ -n "$ARTIFACT_NAME" && -z "$LAYER_VERSION" ]]; then
+            exit 0
+          fi
+          if [[ -z "$ARTIFACT_NAME" && "$LAYER_VERSION" =~ ^[1-9][0-9]*$ ]]; then
+            exit 0
+          fi
+          echo "::error::Provide either artifact_name or a positive layer_version."
+          exit 1
+
+      - name: Download layer archive
+        if: inputs.artifact_name != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/lambda-layer
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Publish or resolve layer version
+        id: layer
+        env:
+          LAYER_NAME: ${{ inputs.layer_name }}
+          LAYER_VERSION: ${{ inputs.layer_version }}
+          COMPATIBLE_RUNTIMES: ${{ inputs.compatible_runtimes }}
+          COMPATIBLE_ARCHITECTURES: ${{ inputs.compatible_architectures }}
+        run: |
+          if [[ -n "$LAYER_VERSION" ]]; then
+            layer_arn=$(aws lambda get-layer-version --layer-name "$LAYER_NAME" \
+              --version-number "$LAYER_VERSION" --query LayerVersionArn --output text)
+          else
+            archive="$RUNNER_TEMP/lambda-layer/layer.zip"
+            unzip -tq "$archive"
+            args=(publish-layer-version --layer-name "$LAYER_NAME" --zip-file "fileb://$archive")
+            if [[ -n "$COMPATIBLE_RUNTIMES" ]]; then
+              read -r -a runtimes <<< "$COMPATIBLE_RUNTIMES"
+              args+=(--compatible-runtimes "${runtimes[@]}")
+            fi
+            if [[ -n "$COMPATIBLE_ARCHITECTURES" ]]; then
+              read -r -a architectures <<< "$COMPATIBLE_ARCHITECTURES"
+              args+=(--compatible-architectures "${architectures[@]}")
+            fi
+            layer_arn=$(aws lambda "${args[@]}" --query LayerVersionArn --output text)
+          fi
+          if [[ ! "$layer_arn" =~ ^arn:[^:]+:lambda:[^:]+:[0-9]{12}:layer:[A-Za-z0-9_-]+:[1-9][0-9]*$ ]]; then
+            echo "::error::AWS did not return a versioned layer ARN."
+            exit 1
+          fi
+          echo "layer_arn=$layer_arn" >> "$GITHUB_OUTPUT"
+          printf 'Layer version: `%s`\n' "$layer_arn" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update Lambda consumers
+        env:
+          LAYER_ARN: ${{ steps.layer.outputs.layer_arn }}
+          FUNCTION_NAME: ${{ inputs.function_name }}
+          PUBLISHING: ${{ inputs.artifact_name != '' }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          def aws(*args):
+              return subprocess.check_output(["aws", "lambda", *args], text=True)
+
+          layer_arn = os.environ["LAYER_ARN"]
+          layer_name, version = layer_arn.rsplit(":", 1)
+          function_name = os.environ["FUNCTION_NAME"]
+          publishing = os.environ["PUBLISHING"] == "true"
+
+          if function_name:
+              consumers = [function_name]
+          else:
+              functions = json.loads(aws(
+                  "list-functions", "--query", "Functions[].{Name:FunctionName,Layers:Layers[].Arn}",
+                  "--output", "json",
+              ))
+              consumers = [
+                  function["Name"] for function in functions
+                  if any(arn.rsplit(":", 1)[0] == layer_name for arn in function["Layers"] or [])
+              ]
+
+          failures = []
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              if not consumers:
+                  print("\nNo functions use this layer.", file=summary)
+              for name in consumers:
+                  try:
+                      config = json.loads(aws(
+                          "get-function-configuration", "--function-name", name,
+                          "--query", "{RevisionId:RevisionId,Layers:Layers[].Arn}", "--output", "json",
+                      ))
+                      layers = config["Layers"] or []
+                      attached = [arn for arn in layers if arn.rsplit(":", 1)[0] == layer_name]
+                      if not attached:
+                          if function_name:
+                              raise ValueError("Function does not use the selected layer")
+                          print(f"- Skipped {name}: layer is no longer attached", file=summary)
+                          continue
+                      if attached == [layer_arn]:
+                          print(f"- Already current: {name}", file=summary)
+                          continue
+                      if publishing and any(int(arn.rsplit(":", 1)[1]) > int(version) for arn in attached):
+                          print(f"- Skipped {name}: a newer version is attached", file=summary)
+                          continue
+
+                      updated = [layer_arn if arn in attached else arn for arn in layers]
+                      if updated.count(layer_arn) > 1:
+                          raise ValueError("Function has multiple versions of the selected layer")
+                      aws(
+                          "update-function-configuration", "--function-name", name,
+                          "--revision-id", config["RevisionId"], "--layers", *updated,
+                          "--query", "RevisionId", "--output", "text",
+                      )
+                      aws("wait", "function-updated-v2", "--function-name", name)
+                      print(f"- Updated: {name}", file=summary)
+                  except (subprocess.CalledProcessError, ValueError) as error:
+                      failures.append(name)
+                      print(f"- Failed: {name}", file=summary)
+                      print(f"Update failed for {name}: {error}", flush=True)
+
+          if failures:
+              raise SystemExit(f"Layer update failed for: {', '.join(failures)}")
+          PY

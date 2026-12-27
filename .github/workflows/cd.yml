@@ -69,6 +69,11 @@ on:
         type: string
         default: ''
         description: AWS region for Lambda or S3 deployments
+      cloudfront_distribution_id:
+        required: false
+        type: string
+        default: ''
+        description: CloudFront distribution ID to invalidate after an AWS S3 deployment
       gcp_project_id:
         required: false
         type: string
@@ -340,6 +345,15 @@ jobs:
               "$SOURCE" "gs://$RESOURCE_NAME"
           fi
           echo "resource_name=$RESOURCE_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Invalidate CloudFront cache
+        if: inputs.cloud_provider == 'aws' && inputs.deployment_target == 's3' && inputs.cloudfront_distribution_id != ''
+        env:
+          DISTRIBUTION_ID: ${{ inputs.cloudfront_distribution_id }}
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "$DISTRIBUTION_ID" \
+            --paths '/*'
 
       - name: Deployment summary
         id: summary
