@@ -207,7 +207,7 @@ jobs:
         env:
           CLOUD_PROVIDER: ${{ inputs.cloud_provider }}
           AWS_REGION: ${{ inputs.aws_region }}
-          AWS_ROLE_TO_ASSUME: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          AWS_ROLE_TO_ASSUME: ${{ vars.AWS_ROLE_TO_ASSUME || secrets.AWS_ROLE_TO_ASSUME }}
           GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
           GCP_REGION: ${{ inputs.gcp_region }}
           GCP_WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -227,7 +227,7 @@ jobs:
               [ -n "$ENVIRONMENT" ] || { echo "::error::environment is required"; exit 1; }
               if [ -n "$RESOURCE_NAME_OVERRIDE" ] && [ -n "$COMPONENTS_DIRECTORY" ]; then echo "::error::resource_name can only be used in single-service mode"; exit 1; fi
               [ -n "$AWS_REGION" ] || { echo "::error::aws_region is required for AWS"; exit 1; }
-              [ -n "$AWS_ROLE_TO_ASSUME" ] || { echo "::error::AWS_ROLE_TO_ASSUME secret is required for AWS"; exit 1; }
+              [ -n "$AWS_ROLE_TO_ASSUME" ] || { echo "::error::AWS_ROLE_TO_ASSUME variable or secret is required for AWS"; exit 1; }
               ;;
             gcp)
               case "$DEPLOYMENT_TARGET" in cloud-run|cloud-storage) ;; *) echo "::error::GCP deployment_target must be cloud-run or cloud-storage"; exit 1 ;; esac
@@ -251,7 +251,7 @@ jobs:
         if: inputs.cloud_provider == 'aws'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          role-to-assume: ${{ vars.AWS_ROLE_TO_ASSUME || secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ inputs.aws_region }}
 
       - name: Authenticate to Google Cloud
